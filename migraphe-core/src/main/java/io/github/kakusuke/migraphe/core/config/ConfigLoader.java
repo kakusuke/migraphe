@@ -10,6 +10,7 @@ import io.smallrye.config.SmallRyeConfigBuilder;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -18,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 import java.util.stream.StreamSupport;
 import org.eclipse.microprofile.config.spi.ConfigSource;
 import org.jspecify.annotations.Nullable;
@@ -236,8 +238,7 @@ public class ConfigLoader {
      *     project.scan-root})
      * @param mainConfig the merged main config holding the {@code task.*} and {@code target.*} keys
      * @param pluginRegistry the registry used to resolve plugins by type
-     * @return a map from task {@link NodeId} to its loaded {@link TaskDefinition}, in unspecified
-     *     order
+     * @return a map from task {@link NodeId} to its loaded {@link TaskDefinition}, in id order
      * @throws ConfigurationException if a task fails to load, naming its task file or, for a task
      *     no file declares, its id
      */
@@ -402,7 +403,7 @@ public class ConfigLoader {
      * holding a dot is quoted in its keys (see {@link MultiFileYamlConfigSource#taskKeyPrefix}).
      *
      * @param config the merged config to inspect
-     * @return the distinct task ids found
+     * @return the distinct task ids found, in id order so that independent tasks keep one order
      */
     static Set<NodeId> extractTaskIds(SmallRyeConfig config) {
         return extractTaskIds(
@@ -418,7 +419,7 @@ public class ConfigLoader {
      *
      * @param config the merged config to inspect
      * @param onMalformedKey receives the message for each key that names no field
-     * @return the distinct task ids found among the well-formed keys
+     * @return the distinct task ids found among the well-formed keys, in id order
      */
     static Set<NodeId> extractTaskIds(SmallRyeConfig config, Consumer<String> onMalformedKey) {
         Set<NodeId> taskIds = new LinkedHashSet<>();
@@ -440,7 +441,9 @@ public class ConfigLoader {
             String id = quoted ? rest.substring(1, end) : rest.substring(0, end);
             taskIds.add(NodeId.of(id));
         }
-        return taskIds;
+        return taskIds.stream()
+                .sorted(Comparator.comparing(NodeId::value))
+                .collect(Collectors.toCollection(LinkedHashSet::new));
     }
 
     /**
