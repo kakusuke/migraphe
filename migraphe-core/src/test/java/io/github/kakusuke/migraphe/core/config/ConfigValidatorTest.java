@@ -485,6 +485,33 @@ class ConfigValidatorTest {
     }
 
     @Test
+    void shouldReportASelfReferencingEnabledInsteadOfThrowing() throws IOException {
+        createValidProject(tempDir);
+        Files.writeString(
+                tempDir.resolve("migraphe.yaml"),
+                """
+                project:
+                  name: test-project
+                history:
+                  target: test-db
+                loop: ${loop}
+                """);
+        Files.writeString(
+                tempDir.resolve("tasks").resolve("test-db").resolve("002_seed.yaml"),
+                """
+                name: Seed
+                target: test-db
+                enabled: ${loop}
+                up: INSERT INTO users DEFAULT VALUES;
+                down: DELETE FROM users;
+                """);
+
+        ConfigValidator.ValidationOutput result = validator.validate(tempDir);
+
+        assertThat(result.errors()).anyMatch(e -> e.startsWith("tasks/test-db/002_seed.yaml: "));
+    }
+
+    @Test
     void shouldReportAnUnresolvableVariableInATargetType() throws IOException {
         // Given: target の type が未定義の変数を参照する
         createValidProject(tempDir);

@@ -261,7 +261,7 @@ public class ConfigValidator {
             Boolean enabled = null;
             try {
                 enabled = ConfigLoader.declaredEnabled(resolved, taskId);
-            } catch (ConfigurationException e) {
+            } catch (RuntimeException e) {
                 errors.add(taskSource + ": " + e.getMessage());
             }
             if (enabled != null) {
