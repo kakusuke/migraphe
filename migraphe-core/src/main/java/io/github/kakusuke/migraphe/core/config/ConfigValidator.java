@@ -45,8 +45,10 @@ public class ConfigValidator {
      * The outcome of a validation run.
      *
      * @param errors the accumulated error messages, empty when the configuration is valid
+     * @param targetCount the number of target ids checked
+     * @param taskCount the number of task ids checked
      */
-    public record ValidationOutput(List<String> errors) {
+    public record ValidationOutput(List<String> errors, int targetCount, int taskCount) {
         /**
          * Indicates whether validation passed.
          *
@@ -111,7 +113,7 @@ public class ConfigValidator {
         if (projectConfigFile == null) {
             errors.add("migraphe.yaml: Project configuration file not found");
             // Without migraphe.yaml no further validation is meaningful.
-            return new ValidationOutput(errors);
+            return new ValidationOutput(errors, 0, 0);
         }
 
         // Resolve the scan root: baseDir/scan-root if project.scan-root is set, otherwise baseDir.
@@ -167,7 +169,7 @@ public class ConfigValidator {
                             variables);
         } catch (RuntimeException e) {
             errors.add(e.getMessage());
-            return new ValidationOutput(errors);
+            return new ValidationOutput(errors, 0, 0);
         }
 
         Set<String> targetIdsWithFile = new HashSet<>();
@@ -175,7 +177,8 @@ public class ConfigValidator {
             targetIdsWithFile.add(targetIdOf(targetFile));
         }
 
-        for (String targetId : ConfigLoader.extractTargetIds(resolved)) {
+        Set<String> targetIds = ConfigLoader.extractTargetIds(resolved);
+        for (String targetId : targetIds) {
             if (unreadableTargetIds.contains(targetId)) {
                 continue;
             }
@@ -251,7 +254,11 @@ public class ConfigValidator {
         List<String> cycleErrors = detectCycles(validTasks);
         errors.addAll(cycleErrors);
 
-        return new ValidationOutput(errors);
+        Set<String> checkedTargetIds = new HashSet<>(targetIds);
+        checkedTargetIds.addAll(unreadableTargetIds);
+        Set<NodeId> checkedTaskIds = new HashSet<>(taskIds);
+        checkedTaskIds.addAll(unreadableTaskIds);
+        return new ValidationOutput(errors, checkedTargetIds.size(), checkedTaskIds.size());
     }
 
     /** Internal holder for the fields of a task needed during validation. */
