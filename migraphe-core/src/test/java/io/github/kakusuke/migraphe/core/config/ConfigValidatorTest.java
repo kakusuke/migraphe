@@ -388,6 +388,8 @@ class ConfigValidatorTest {
                 """
                 type: ${dbtype}
                 jdbc_url: jdbc:postgresql://localhost:5432/test
+                username: test
+                password: test
                 """);
 
         // When
@@ -500,6 +502,27 @@ class ConfigValidatorTest {
     }
 
     @Test
+    void shouldReportAnUnresolvableVariableInATargetValueOtherThanType() throws IOException {
+        // Given: target の type 以外の値が未定義の変数を参照する
+        createValidProject(tempDir);
+        Files.writeString(
+                tempDir.resolve("targets").resolve("test-db.yaml"),
+                """
+                type: postgresql
+                jdbc_url: jdbc:postgresql://${db.host}:5432/test
+                username: test
+                password: test
+                """);
+
+        // When
+        ConfigValidator.ValidationOutput result = validator.validate(tempDir);
+
+        // Then
+        assertThat(result.errors())
+                .anyMatch(e -> e.startsWith("targets/test-db.yaml: ") && e.contains("db.host"));
+    }
+
+    @Test
     void shouldReportASelfReferencingVariableInATargetType() throws IOException {
         // Given: target の type が自分自身を参照する変数を使う
         createValidProject(tempDir);
@@ -581,6 +604,8 @@ class ConfigValidatorTest {
                   replica-db:
                     type: postgresql
                     jdbc_url: jdbc:postgresql://localhost:5432/replica
+                    username: test
+                    password: test
                   broken-db:
                     type: not-a-registered-plugin
                 """);

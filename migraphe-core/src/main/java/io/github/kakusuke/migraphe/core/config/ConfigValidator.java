@@ -187,6 +187,7 @@ public class ConfigValidator {
             }
             List<String> targetErrors = validateTargetType(targetSource, type);
             if (targetErrors.isEmpty() && type != null) {
+                errors.addAll(validateTargetValues(resolved, targetId, type, targetSource));
                 validTargetIds.add(targetId);
                 // Capture the effective target type for later plugin-specific task validation.
                 targetTypes.put(targetId, type);
@@ -331,6 +332,24 @@ public class ConfigValidator {
             return List.of(source + ": Unknown plugin type '" + type + "'");
         }
         return List.of();
+    }
+
+    /** Maps a target's resolved keys onto its plugin's target definition, as the load does. */
+    private List<String> validateTargetValues(
+            SmallRyeConfig resolved, String targetId, String type, String source) {
+        try {
+            Class<?> targetDefClass =
+                    pluginRegistry.getRequiredPlugin(type).targetDefinitionClass();
+            new SmallRyeConfigBuilder()
+                    .withSources(new PrefixedConfigSource(resolved, "target." + targetId + "."))
+                    .withMapping(targetDefClass)
+                    .withValidateUnknown(false)
+                    .build()
+                    .getConfigMapping(targetDefClass);
+            return List.of();
+        } catch (RuntimeException e) {
+            return List.of(source + ": " + e.getMessage());
+        }
     }
 
     /** Validates a single task's resolved keys. */
