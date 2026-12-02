@@ -352,6 +352,7 @@ class ConfigValidatorTest {
                 """
                 type: not-a-registered-plugin
                 jdbc_url: jdbc:postgresql://localhost:5432/test
+                username: test
                 """);
         Path environmentsDir = tempDir.resolve("environments");
         Files.createDirectories(environmentsDir);
@@ -367,7 +368,7 @@ class ConfigValidatorTest {
         ConfigValidator.ValidationOutput result = validator.validate(tempDir, "production");
 
         // Then: オーバーレイが勝つので妥当（ファイル単体の検証で終わっていない証拠）
-        assertThat(result.errors()).noneMatch(e -> e.contains("not-a-registered-plugin"));
+        assertThat(result.errors()).isEmpty();
     }
 
     @Test
