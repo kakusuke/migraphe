@@ -412,7 +412,7 @@ up: INSERT INTO ${seed.schema}.users (name) VALUES ('alice');
 down: DELETE FROM ${seed.schema}.users WHERE name = 'alice';
 ```
 
-**書いたとおりの値を使う: `!raw`。** 展開では `${...}` 以外にも次の変換が起きます。`$$` は `$` になり、`$` の直前の `\` は消えます。閉じていない `${` を含む値は展開できません。task ではそのプロパティ名を示すエラーになり、それ以外では値が存在しない扱いになります。よく問題になるのは、PostgreSQL の `DO $$ … $$` ブロックや `$$` で本体を書く関数定義、MySQL の `DELIMITER $$` スクリプトです。このような値に `!raw` タグを付けると、書いたとおりの文字列がデータベースに渡ります。
+**書いたとおりの値を使う: `!raw`。** 展開では `${...}` 以外にも次の変換が起きます。`$$` は `$` になり、`$` の直前の `\` は消えます。閉じていない `${` を含む値は、**読み込みエラー**になります。よく問題になるのは、PostgreSQL の `DO $$ … $$` ブロックや `$$` で本体を書く関数定義、MySQL の `DELIMITER $$` スクリプトです。このような値に `!raw` タグを付けると、書いたとおりの文字列がデータベースに渡ります。
 
 ```yaml
 up: !raw |
@@ -432,7 +432,7 @@ task:
     name: Seed users (dev)
 ```
 
-ドットを含む id は引用符で囲んでください（`"db1/v1.2":`）。`tasks/` にファイルのない id を書くと、その id の task が定義されます。つまり overlay から task を追加することができます。そのため id を書き間違えると、項目の足りない task として現れ、`validate` でもロード時でもエラーになります。`validate` は、`--env` で指定した overlay を適用し、値を解決した後の設定を検査します。
+overlay では、ドットを含む id もそのまま書きます（`db1/v1.2:`）。`-D` のプロパティや Gradle の変数で指定するときは、ドットを含む id をキーの中で引用符で囲みます（`task."db1/v1.2".name`）。`tasks/` にファイルのない id を書くと、その id の task が定義されます。つまり overlay から task を追加することができます。そのため id を書き間違えると、項目の足りない task として現れ、`validate` でもロード時でもエラーになります。`validate` は、`--env` で指定した overlay（Gradle では拡張の `variables` も）を適用し、値を解決した後の設定を検査します。ファイルのない task や target のエラーは、ファイル名ではなく id で示されます。
 
 **一部の環境にだけある task: `enabled:`。** task には `enabled:` を書くことができます。値はほかの値と同じように解決されます。よくあるのは、dev と test でだけ seed データを入れる場合です。
 
@@ -1172,8 +1172,8 @@ Validation
 ==========
 
 Checking project configuration... OK
-Checking targets (2 files)... OK
-Checking tasks (5 files)... OK
+Checking targets (2)... OK
+Checking tasks (5)... OK
 Checking dependencies... OK
 Checking graph structure... OK
 
@@ -1187,9 +1187,9 @@ Validation
 ==========
 
 Checking project configuration... OK
-Checking targets (2 files)... FAIL
+Checking targets (2)... FAIL
   × targets/test-db.yaml: Missing required property 'type'
-Checking tasks (5 files)... FAIL
+Checking tasks (5)... FAIL
   × tasks/db1/create_users.yaml: Missing required property 'name'
   × tasks/db1/add_index.yaml: Target 'nonexistent' not found
 Checking dependencies... FAIL

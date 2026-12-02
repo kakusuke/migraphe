@@ -14,7 +14,6 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.NoSuchElementException;
 import java.util.Set;
 import org.eclipse.microprofile.config.spi.ConfigSource;
 import org.jspecify.annotations.Nullable;
@@ -47,8 +46,10 @@ public class ConfigValidator {
      * The outcome of a validation run.
      *
      * @param errors the accumulated error messages, empty when the configuration is valid
+     * @param targetCount the number of target ids checked
+     * @param taskCount the number of task ids checked
      */
-    public record ValidationOutput(List<String> errors) {
+    public record ValidationOutput(List<String> errors, int targetCount, int taskCount) {
         /**
          * Indicates whether validation passed.
          *
@@ -93,33 +94,51 @@ public class ConfigValidator {
      * @return the accumulated validation result
      */
     public ValidationOutput validate(Path baseDir, @Nullable String envName) {
+        return validate(baseDir, envName, Map.of());
+    }
+
+    /**
+     * Validates the configuration as {@link #validate(Path, String)} does, resolving values against
+     * externally-supplied variables as the load does.
+     *
+     * @param baseDir the project base directory
+     * @param envName the deployment-environment name whose overlay is applied, or {@code null} to
+     *     validate the base configuration and every overlay
+     * @param variables variables the load is given at the highest precedence (ordinal 600), such as
+     *     the Gradle extension's {@code variables}; empty for none
+     * @return the accumulated validation result
+     */
+    public ValidationOutput validate(
+            Path baseDir, @Nullable String envName, Map<String, String> variables) {
         if (envName != null) {
-            return validateUnder(baseDir, envName);
+            return validateUnder(baseDir, envName, variables);
         }
         Path scanRoot = new ConfigLoader().resolveScanRoot(baseDir);
         List<String> overlays = new YamlFileScanner().listEnvironmentNames(scanRoot);
         if (overlays.isEmpty()) {
-            return validateUnder(baseDir, null);
+            return validateUnder(baseDir, null, variables);
         }
 
         // Each distinct error once, labelled with every configuration it occurs under.
         Map<String, List<String>> labelsByError = new LinkedHashMap<>();
-        for (String error : validateUnder(baseDir, null).errors()) {
+        ValidationOutput base = validateUnder(baseDir, null, variables);
+        for (String error : base.errors()) {
             labelsByError.computeIfAbsent(error, e -> new ArrayList<>()).add("base");
         }
         for (String overlay : overlays) {
-            for (String error : validateUnder(baseDir, overlay).errors()) {
+            for (String error : validateUnder(baseDir, overlay, variables).errors()) {
                 labelsByError.computeIfAbsent(error, e -> new ArrayList<>()).add("env: " + overlay);
             }
         }
         List<String> errors = new ArrayList<>();
         labelsByError.forEach(
                 (error, labels) -> errors.add("[" + String.join(", ", labels) + "] " + error));
-        return new ValidationOutput(errors);
+        return new ValidationOutput(errors, base.targetCount(), base.taskCount());
     }
 
     /** Validates the configuration under the base configuration or one overlay. */
-    private ValidationOutput validateUnder(Path baseDir, @Nullable String envName) {
+    private ValidationOutput validateUnder(
+            Path baseDir, @Nullable String envName, Map<String, String> variables) {
         List<String> errors = new ArrayList<>();
         YamlFileScanner scanner = new YamlFileScanner();
         TaskIdGenerator idGenerator = new TaskIdGenerator();
@@ -129,7 +148,7 @@ public class ConfigValidator {
         if (projectConfigFile == null) {
             errors.add("migraphe.yaml: Project configuration file not found");
             // Without migraphe.yaml no further validation is meaningful.
-            return new ValidationOutput(errors);
+            return new ValidationOutput(errors, 0, 0);
         }
 
         // Resolve the scan root: baseDir/scan-root if project.scan-root is set, otherwise baseDir.
@@ -145,6 +164,7 @@ public class ConfigValidator {
         // 2. Load and validate each targets/*.yaml individually.
         List<Path> targetFiles = scanner.scanTargetFiles(scanRoot);
         List<Path> readableTargetFiles = new ArrayList<>();
+        Set<String> unreadableTargetIds = new HashSet<>();
         Set<String> validTargetIds = new HashSet<>();
         Map<String, String> targetTypes = new HashMap<>();
 
@@ -155,11 +175,13 @@ public class ConfigValidator {
                 readableTargetFiles.add(targetFile);
             } else {
                 errors.addAll(readErrors);
+                unreadableTargetIds.add(targetId);
             }
         }
 
         List<Path> taskFiles = scanner.scanTaskFiles(scanRoot);
         Map<NodeId, Path> readableTaskFiles = new HashMap<>();
+        Set<NodeId> unreadableTaskIds = new HashSet<>();
 
         for (Path taskFile : taskFiles) {
             NodeId taskId = idGenerator.generateTaskId(scanRoot, taskFile);
@@ -168,30 +190,49 @@ public class ConfigValidator {
                 readableTaskFiles.put(taskId, taskFile);
             } else {
                 errors.addAll(readErrors);
+                unreadableTaskIds.add(taskId);
             }
         }
 
-        SmallRyeConfig resolved =
-                ConfigLoader.buildConfig(
-                        new MultiFileYamlConfigSource(
-                                projectConfigFile, readableTargetFiles, readableTaskFiles),
-                        overlay.isEmpty() ? null : new MapConfigSource(overlay, 500),
-                        Map.of());
+        SmallRyeConfig resolved;
+        try {
+            resolved =
+                    ConfigLoader.buildConfig(
+                            new MultiFileYamlConfigSource(
+                                    projectConfigFile, readableTargetFiles, readableTaskFiles),
+                            overlay.isEmpty() ? null : new MapConfigSource(overlay, 500),
+                            variables);
+        } catch (RuntimeException e) {
+            errors.add(e.getMessage());
+            return new ValidationOutput(errors, 0, 0);
+        }
 
+        Set<String> targetIdsWithFile = new HashSet<>();
         for (Path targetFile : readableTargetFiles) {
-            String targetId = targetIdOf(targetFile);
-            ConfigValue typeValue = resolved.getConfigValue("target." + targetId + ".type");
-            String type = typeValue.getValue();
-            if (type == null && typeValue.getRawValue() != null) {
-                errors.add(
-                        "targets/"
-                                + targetId
-                                + ".yaml: Could not expand 'type': "
-                                + typeValue.getRawValue());
+            targetIdsWithFile.add(targetIdOf(targetFile));
+        }
+
+        Set<String> targetIds = ConfigLoader.extractTargetIds(resolved);
+        for (String targetId : targetIds) {
+            if (unreadableTargetIds.contains(targetId)) {
                 continue;
             }
-            List<String> targetErrors = validateTargetType(targetId, type);
+            String targetSource = describeTarget(targetId, targetIdsWithFile);
+            ConfigValue typeValue;
+            try {
+                typeValue = resolved.getConfigValue("target." + targetId + ".type");
+            } catch (RuntimeException e) {
+                errors.add(targetSource + ": " + e.getMessage());
+                continue;
+            }
+            String type = typeValue.getValue();
+            if (type == null && typeValue.getRawValue() != null) {
+                errors.add(targetSource + ": Could not expand 'type': " + typeValue.getRawValue());
+                continue;
+            }
+            List<String> targetErrors = validateTargetType(targetSource, type);
             if (targetErrors.isEmpty() && type != null) {
+                errors.addAll(validateTargetValues(resolved, targetId, type, targetSource));
                 validTargetIds.add(targetId);
                 // Capture the effective target type for later plugin-specific task validation.
                 targetTypes.put(targetId, type);
@@ -203,22 +244,20 @@ public class ConfigValidator {
         // 3. Validate each task as resolved.
         Map<NodeId, TaskInfo> validTasks = new HashMap<>();
 
-        Set<NodeId> taskIds;
-        try {
-            taskIds = ConfigLoader.extractTaskIds(resolved);
-        } catch (ConfigurationException e) {
-            errors.add(e.getMessage());
-            taskIds = Set.of();
-        }
+        Set<NodeId> taskIds = ConfigLoader.extractTaskIds(resolved, errors::add);
 
         Set<NodeId> disabledTasks = new HashSet<>();
         Set<NodeId> conditionalTasks = new HashSet<>();
         for (NodeId taskId : taskIds) {
+            if (unreadableTaskIds.contains(taskId)) {
+                continue;
+            }
+            String taskSource = describeTask(taskId, readableTaskFiles);
             Boolean enabled = null;
             try {
                 enabled = ConfigLoader.declaredEnabled(resolved, taskId);
             } catch (ConfigurationException e) {
-                errors.add("tasks/" + taskId.value() + ".yaml: " + e.getMessage());
+                errors.add(taskSource + ": " + e.getMessage());
             }
             if (enabled != null) {
                 conditionalTasks.add(taskId);
@@ -232,11 +271,11 @@ public class ConfigValidator {
                 task =
                         new PrefixedConfigSource(
                                 resolved, MultiFileYamlConfigSource.taskKeyPrefix(taskId));
-            } catch (NoSuchElementException e) {
-                errors.add("tasks/" + taskId.value() + ".yaml: " + e.getMessage());
+            } catch (RuntimeException e) {
+                errors.add(taskSource + ": " + e.getMessage());
                 continue;
             }
-            List<String> taskErrors = validateTask(task, taskId, validTargetIds, targetTypes);
+            List<String> taskErrors = validateTask(task, taskSource, validTargetIds, targetTypes);
             if (taskErrors.isEmpty()) {
                 validTasks.put(taskId, extractTaskInfo(task));
             } else {
@@ -253,25 +292,22 @@ public class ConfigValidator {
                 NodeId depNodeId = NodeId.of(depId);
                 if (disabledTasks.contains(depNodeId)) {
                     errors.add(
-                            "tasks/"
-                                    + taskId.value()
-                                    + ".yaml: Dependency '"
+                            describeTask(taskId, readableTaskFiles)
+                                    + ": Dependency '"
                                     + depId
                                     + "' is disabled (enabled: is false)");
                 } else if (conditionalTasks.contains(depNodeId)
                         && !conditionalTasks.contains(taskId)) {
                     errors.add(
-                            "tasks/"
-                                    + taskId.value()
-                                    + ".yaml: Dependency '"
+                            describeTask(taskId, readableTaskFiles)
+                                    + ": Dependency '"
                                     + depId
                                     + "' declares enabled: and this task does not; declare"
                                     + " enabled: here too, or drop the dependency");
                 } else if (!validTasks.containsKey(depNodeId)) {
                     errors.add(
-                            "tasks/"
-                                    + taskId.value()
-                                    + ".yaml: Dependency '"
+                            describeTask(taskId, readableTaskFiles)
+                                    + ": Dependency '"
                                     + depId
                                     + "' not found");
                 }
@@ -282,7 +318,11 @@ public class ConfigValidator {
         List<String> cycleErrors = detectCycles(validTasks);
         errors.addAll(cycleErrors);
 
-        return new ValidationOutput(errors);
+        Set<String> checkedTargetIds = new HashSet<>(targetIds);
+        checkedTargetIds.addAll(unreadableTargetIds);
+        Set<NodeId> checkedTaskIds = new HashSet<>(taskIds);
+        checkedTaskIds.addAll(unreadableTaskIds);
+        return new ValidationOutput(errors, checkedTargetIds.size(), checkedTaskIds.size());
     }
 
     /** Internal holder for the fields of a task needed during validation. */
@@ -344,44 +384,81 @@ public class ConfigValidator {
         }
     }
 
+    /**
+     * Names a target in an error: its file, or — for a target only {@code target.*} keys define,
+     * such as one an environment overlay adds — its id.
+     */
+    private static String describeTarget(String targetId, Set<String> targetIdsWithFile) {
+        return targetIdsWithFile.contains(targetId)
+                ? "targets/" + targetId + ".yaml"
+                : "target " + targetId + " (no target file; defined by target.* keys)";
+    }
+
+    /**
+     * Names a task in an error: its file, or — for a task only {@code task.*} keys define — its id,
+     * as the load does.
+     */
+    private static String describeTask(NodeId taskId, Map<NodeId, Path> taskFiles) {
+        return taskFiles.containsKey(taskId)
+                ? "tasks/" + taskId.value() + ".yaml"
+                : "task " + taskId.value() + " (no task file; defined by task.* keys)";
+    }
+
     /** Validates a target's resolved {@code type}. */
-    private List<String> validateTargetType(String targetId, @Nullable String type) {
-        String relativePath = "targets/" + targetId + ".yaml";
-        if (type == null) {
-            return List.of(relativePath + ": Missing required property 'type'");
+    private List<String> validateTargetType(String source, @Nullable String type) {
+        if (type == null || type.isEmpty()) {
+            return List.of(source + ": Missing required property 'type'");
         }
         if (!pluginRegistry.hasPlugin(type)) {
-            return List.of(relativePath + ": Unknown plugin type '" + type + "'");
+            return List.of(source + ": Unknown plugin type '" + type + "'");
         }
         return List.of();
+    }
+
+    /** Maps a target's resolved keys onto its plugin's target definition, as the load does. */
+    private List<String> validateTargetValues(
+            SmallRyeConfig resolved, String targetId, String type, String source) {
+        try {
+            Class<?> targetDefClass =
+                    pluginRegistry.getRequiredPlugin(type).targetDefinitionClass();
+            new SmallRyeConfigBuilder()
+                    .withSources(new PrefixedConfigSource(resolved, "target." + targetId + "."))
+                    .withMapping(targetDefClass)
+                    .withValidateUnknown(false)
+                    .build()
+                    .getConfigMapping(targetDefClass);
+            return List.of();
+        } catch (RuntimeException e) {
+            return List.of(source + ": " + e.getMessage());
+        }
     }
 
     /** Validates a single task's resolved keys. */
     private List<String> validateTask(
             ConfigSource task,
-            NodeId taskId,
+            String source,
             Set<String> validTargetIds,
             Map<String, String> targetTypes) {
         List<String> errors = new ArrayList<>();
-        String relativePath = "tasks/" + taskId.value() + ".yaml";
         Map<String, String> props = task.getProperties();
 
         // 'name' is required.
-        if (props.get("name") == null) {
-            errors.add(relativePath + ": Missing required property 'name'");
+        String name = props.get("name");
+        if (name == null || name.isEmpty()) {
+            errors.add(source + ": Missing required property 'name'");
         }
 
         // 'target' is required.
         String target = props.get("target");
-        if (target == null) {
-            errors.add(relativePath + ": Missing required property 'target'");
+        if (target == null || target.isEmpty()) {
+            errors.add(source + ": Missing required property 'target'");
         } else if (!validTargetIds.contains(target)) {
-            errors.add(relativePath + ": Target '" + target + "' not found");
+            errors.add(source + ": Target '" + target + "' not found");
         } else {
             // Run plugin-specific validation using the target's type.
             String type = targetTypes.get(target);
             if (type != null) {
-                errors.addAll(validateWithPlugin(task, type, relativePath));
+                errors.addAll(validateWithPlugin(task, type, source));
             }
         }
 
@@ -391,7 +468,7 @@ public class ConfigValidator {
     /**
      * Runs plugin-specific validation by mapping the task file onto the plugin's task definition.
      */
-    private List<String> validateWithPlugin(ConfigSource task, String type, String relativePath) {
+    private List<String> validateWithPlugin(ConfigSource task, String type, String source) {
         List<String> errors = new ArrayList<>();
 
         try {
@@ -417,7 +494,7 @@ public class ConfigValidator {
                     && definition.down().isEmpty()
                     && definition.noWayBack().isEmpty()) {
                 errors.add(
-                        relativePath
+                        source
                                 + ": defines neither down: nor no_way_back:. Write the rollback, or"
                                 + " state why there is none so the decision is on record.");
             }
@@ -425,13 +502,13 @@ public class ConfigValidator {
         } catch (io.smallrye.config.ConfigValidationException e) {
             // Extract messages from the SmallRye validation error.
             for (String problem : extractValidationProblems(e)) {
-                errors.add(relativePath + ": " + problem);
+                errors.add(source + ": " + problem);
             }
         } catch (Exception e) {
             // Other errors (mapping failures, etc.).
             String message = e.getMessage();
             if (message != null && message.contains("required")) {
-                errors.add(relativePath + ": " + message);
+                errors.add(source + ": " + message);
             }
         }
 

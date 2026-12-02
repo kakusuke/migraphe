@@ -416,7 +416,7 @@ up: INSERT INTO ${seed.schema}.users (name) VALUES ('alice');
 down: DELETE FROM ${seed.schema}.users WHERE name = 'alice';
 ```
 
-**Keeping a value as written: `!raw`.** Expansion also changes a few things besides `${...}`: `$$` becomes `$`, a `\` before `$` is dropped, and a value holding an unclosed `${` cannot be expanded — in a task that is an error naming the property, elsewhere the value is treated as absent. PostgreSQL `DO $$ … $$` blocks and `$$`-quoted function bodies, and MySQL `DELIMITER $$` scripts, are the common case. Tag such a value `!raw` and it reaches the database exactly as written:
+**Keeping a value as written: `!raw`.** Expansion also changes a few things besides `${...}`: `$$` becomes `$`, a `\` before `$` is dropped, and a value holding an unclosed `${` **fails to load**. PostgreSQL `DO $$ … $$` blocks and `$$`-quoted function bodies, and MySQL `DELIMITER $$` scripts, are the common case. Tag such a value `!raw` and it reaches the database exactly as written:
 
 ```yaml
 up: !raw |
@@ -425,7 +425,7 @@ up: !raw |
   $$ LANGUAGE sql;
 ```
 
-`!raw` works on any scalar value, including a list element, in any of the files above. 
+`!raw` works on any scalar value, including a list element, in any of the files above. A value given with `-D` or an environment variable is not YAML; escape `$` there as `\$`.
 
 **Overriding a task from an overlay.** An overlay can set any key of a task under `task:`, keyed by the task's id (its path under `tasks/` without `.yaml`):
 
@@ -436,7 +436,7 @@ task:
     name: Seed users (dev)
 ```
 
-An id that holds a dot must be quoted (`"db1/v1.2":`). An id with no file under `tasks/` defines a task of that id, so an overlay can add a task; a mistyped id therefore shows up as a task with missing fields, which both `validate` and the load report. `validate` checks the configuration as it resolves, with the overlay given by `--env` applied. A value given with `-D` or an environment variable is not YAML; escape `$` there as `\$`.
+In an overlay, write the id as it is, dot or not (`db1/v1.2:`). As a `-D` property or a Gradle variable, an id that holds a dot is quoted inside the key: `task."db1/v1.2".name`. An id with no file under `tasks/` defines a task of that id, so an overlay can add a task; a mistyped id therefore shows up as a task with missing fields, which both `validate` and the load report. `validate` checks the configuration as it resolves, with the overlay given by `--env` (and, in Gradle, the extension's `variables`) applied. A task or target that no file declares is reported by its id rather than a file name.
 
 **A task that exists only in some environments: `enabled:`.** A task may declare `enabled:`, resolved like any other value. Seed data loaded in dev and test only is the usual case:
 
@@ -1203,8 +1203,8 @@ Validation
 ==========
 
 Checking project configuration... OK
-Checking targets (2 files)... OK
-Checking tasks (5 files)... OK
+Checking targets (2)... OK
+Checking tasks (5)... OK
 Checking dependencies... OK
 Checking graph structure... OK
 
@@ -1218,9 +1218,9 @@ Validation
 ==========
 
 Checking project configuration... OK
-Checking targets (2 files)... FAIL
+Checking targets (2)... FAIL
   × targets/test-db.yaml: Missing required property 'type'
-Checking tasks (5 files)... FAIL
+Checking tasks (5)... FAIL
   × tasks/db1/create_users.yaml: Missing required property 'name'
   × tasks/db1/add_index.yaml: Target 'nonexistent' not found
 Checking dependencies... FAIL

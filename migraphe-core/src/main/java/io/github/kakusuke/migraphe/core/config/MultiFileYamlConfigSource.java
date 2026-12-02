@@ -14,6 +14,7 @@ import java.util.Set;
 import org.eclipse.microprofile.config.spi.ConfigSource;
 import org.jspecify.annotations.Nullable;
 import org.yaml.snakeyaml.Yaml;
+import org.yaml.snakeyaml.error.YAMLException;
 import org.yaml.snakeyaml.nodes.MappingNode;
 import org.yaml.snakeyaml.nodes.Node;
 import org.yaml.snakeyaml.nodes.NodeTuple;
@@ -36,7 +37,7 @@ import org.yaml.snakeyaml.nodes.Tag;
  *   <li>{@code migraphe.yaml} &rarr; no prefix ({@code project.*}, {@code history.*})
  *   <li>{@code targets/db1.yaml} &rarr; {@code "target.db1.*"} prefix
  *   <li>{@code tasks/db1/create_users.yaml} &rarr; {@code "task.db1/create_users.*"} prefix (see
- *       {@link #taskKeyPrefix})
+ *       {@link #taskKeyPrefix(NodeId)})
  * </ul>
  */
 public class MultiFileYamlConfigSource implements ConfigSource {
@@ -71,7 +72,7 @@ public class MultiFileYamlConfigSource implements ConfigSource {
         try {
             YamlConfigSource yamlSource = rawAwareYamlSource(file);
             properties.putAll(yamlSource.getProperties());
-        } catch (IOException e) {
+        } catch (IOException | YAMLException e) {
             throw new ConfigurationException("Failed to load project config: " + file, e);
         }
     }
@@ -97,14 +98,14 @@ public class MultiFileYamlConfigSource implements ConfigSource {
                     String prefixedKey = "target." + targetId + "." + entry.getKey();
                     properties.put(prefixedKey, entry.getValue());
                 }
-            } catch (IOException e) {
+            } catch (IOException | YAMLException e) {
                 throw new ConfigurationException("Failed to load target config: " + file, e);
             }
         }
     }
 
     /**
-     * Loads each task file under its {@link #taskKeyPrefix}.
+     * Loads each task file under its {@link #taskKeyPrefix(NodeId)}.
      *
      * @param taskFiles the task files keyed by their {@link NodeId}
      * @throws ConfigurationException if any YAML file cannot be read
@@ -123,22 +124,26 @@ public class MultiFileYamlConfigSource implements ConfigSource {
                     String prefixedKey = taskKeyPrefix(taskId) + prop.getKey();
                     properties.put(prefixedKey, prop.getValue());
                 }
-            } catch (IOException e) {
+            } catch (IOException | YAMLException e) {
                 throw new ConfigurationException("Failed to load task config: " + file, e);
             }
         }
     }
 
     /**
-     * The prefix of a task's keys, written the way {@link YamlConfigSource} flattens a {@code
-     * task:} map in an overlay: the id is quoted only when it contains a dot.
+     * Returns the prefix a task's keys carry in the merged config: {@code task.<id>.}, with the id
+     * quoted only when it contains a dot ({@code task."db1/v1.0_seed".}).
      *
-     * @param taskId the task id
-     * @return the prefix, ending in a dot
+     * <p>This is the key {@link YamlConfigSource} itself produces for {@code task: {<id>: {...}}},
+     * so a {@code task:} block in an environment overlay lands on the same keys a task file
+     * registers and overrides them. A slash is not a key separator and needs no quoting.
+     *
+     * @param taskId the task's id
+     * @return the prefix, including the trailing {@code "."}
      */
     static String taskKeyPrefix(NodeId taskId) {
         String id = taskId.value();
-        return "task." + (id.contains(".") ? "\"" + id + "\"" : id) + ".";
+        return id.contains(".") ? "task.\"" + id + "\"." : "task." + id + ".";
     }
 
     /**
