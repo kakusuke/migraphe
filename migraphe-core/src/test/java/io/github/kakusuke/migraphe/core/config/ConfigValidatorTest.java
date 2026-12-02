@@ -677,6 +677,39 @@ class ConfigValidatorTest {
     }
 
     @Test
+    void shouldReportAnUnparsableFileOnceEvenWhenTheOverlayAlsoSetsItsKeys() throws IOException {
+        // Given: 構文の壊れた task ファイルと target ファイルがあり、オーバーレイがそれぞれのキーも設定する
+        createValidProject(tempDir);
+        Files.writeString(
+                tempDir.resolve("tasks").resolve("test-db").resolve("002_broken.yaml"),
+                "name: [unclosed\n");
+        Files.writeString(
+                tempDir.resolve("targets").resolve("broken-db.yaml"), "type: [unclosed\n");
+        Path environmentsDir = tempDir.resolve("environments");
+        Files.createDirectories(environmentsDir);
+        Files.writeString(
+                environmentsDir.resolve("production.yaml"),
+                """
+                task:
+                  test-db/002_broken:
+                    name: Fixed name
+                target:
+                  broken-db:
+                    username: test
+                """);
+
+        // When
+        ConfigValidator.ValidationOutput result = validator.validate(tempDir, "production");
+
+        // Then: 構文エラーだけが、それぞれのファイルに対して報告される
+        assertThat(result.errors())
+                .anyMatch(e -> e.startsWith("tasks/test-db/002_broken.yaml: Invalid YAML"))
+                .anyMatch(e -> e.startsWith("targets/broken-db.yaml: Invalid YAML"))
+                .noneMatch(e -> e.contains("no task file"))
+                .noneMatch(e -> e.contains("no target file"));
+    }
+
+    @Test
     void shouldKeepCheckingOtherTasksPastATaskKeyThatNamesNoField() throws IOException {
         // Given: オーバーレイの task キーが壊れており、別の task ファイルには target がない
         createValidProject(tempDir);

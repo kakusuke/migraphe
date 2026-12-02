@@ -127,6 +127,7 @@ public class ConfigValidator {
         // 2. Load and validate each targets/*.yaml individually.
         List<Path> targetFiles = scanner.scanTargetFiles(scanRoot);
         List<Path> readableTargetFiles = new ArrayList<>();
+        Set<String> unreadableTargetIds = new HashSet<>();
         Set<String> validTargetIds = new HashSet<>();
         Map<String, String> targetTypes = new HashMap<>();
 
@@ -137,11 +138,13 @@ public class ConfigValidator {
                 readableTargetFiles.add(targetFile);
             } else {
                 errors.addAll(readErrors);
+                unreadableTargetIds.add(targetId);
             }
         }
 
         List<Path> taskFiles = scanner.scanTaskFiles(scanRoot);
         Map<NodeId, Path> readableTaskFiles = new HashMap<>();
+        Set<NodeId> unreadableTaskIds = new HashSet<>();
 
         for (Path taskFile : taskFiles) {
             NodeId taskId = idGenerator.generateTaskId(scanRoot, taskFile);
@@ -150,6 +153,7 @@ public class ConfigValidator {
                 readableTaskFiles.put(taskId, taskFile);
             } else {
                 errors.addAll(readErrors);
+                unreadableTaskIds.add(taskId);
             }
         }
 
@@ -172,6 +176,9 @@ public class ConfigValidator {
         }
 
         for (String targetId : ConfigLoader.extractTargetIds(resolved)) {
+            if (unreadableTargetIds.contains(targetId)) {
+                continue;
+            }
             String targetSource = describeTarget(targetId, targetIdsWithFile);
             ConfigValue typeValue;
             try {
@@ -202,6 +209,9 @@ public class ConfigValidator {
         Set<NodeId> taskIds = ConfigLoader.extractTaskIds(resolved, errors::add);
 
         for (NodeId taskId : taskIds) {
+            if (unreadableTaskIds.contains(taskId)) {
+                continue;
+            }
             String taskSource = describeTask(taskId, readableTaskFiles);
             PrefixedConfigSource task;
             try {
