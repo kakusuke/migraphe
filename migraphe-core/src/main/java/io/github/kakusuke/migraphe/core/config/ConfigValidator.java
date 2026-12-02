@@ -111,33 +111,38 @@ public class ConfigValidator {
     public ValidationOutput validate(
             Path baseDir, @Nullable String envName, Map<String, String> variables) {
         if (envName != null) {
-            return validateUnder(baseDir, envName, variables);
+            return validateUnder(baseDir, envName, variables).output();
         }
         Path scanRoot = new ConfigLoader().resolveScanRoot(baseDir);
         List<String> overlays = new YamlFileScanner().listEnvironmentNames(scanRoot);
         if (overlays.isEmpty()) {
-            return validateUnder(baseDir, null, variables);
+            return validateUnder(baseDir, null, variables).output();
         }
 
         // Each distinct error once, labelled with every configuration it occurs under.
         Map<String, List<String>> labelsByError = new LinkedHashMap<>();
-        ValidationOutput base = validateUnder(baseDir, null, variables);
-        for (String error : base.errors()) {
-            labelsByError.computeIfAbsent(error, e -> new ArrayList<>()).add("base");
-        }
-        for (String overlay : overlays) {
-            for (String error : validateUnder(baseDir, overlay, variables).errors()) {
-                labelsByError.computeIfAbsent(error, e -> new ArrayList<>()).add("env: " + overlay);
+        Set<String> targetIds = new HashSet<>();
+        Set<NodeId> taskIds = new HashSet<>();
+        List<@Nullable String> configurations = new ArrayList<>();
+        configurations.add(null);
+        configurations.addAll(overlays);
+        for (@Nullable String configuration : configurations) {
+            Checked checked = validateUnder(baseDir, configuration, variables);
+            targetIds.addAll(checked.targetIds());
+            taskIds.addAll(checked.taskIds());
+            String label = configuration == null ? "base" : "env: " + configuration;
+            for (String error : checked.errors()) {
+                labelsByError.computeIfAbsent(error, e -> new ArrayList<>()).add(label);
             }
         }
         List<String> errors = new ArrayList<>();
         labelsByError.forEach(
                 (error, labels) -> errors.add("[" + String.join(", ", labels) + "] " + error));
-        return new ValidationOutput(errors, base.targetCount(), base.taskCount());
+        return new ValidationOutput(errors, targetIds.size(), taskIds.size());
     }
 
     /** Validates the configuration under the base configuration or one overlay. */
-    private ValidationOutput validateUnder(
+    private Checked validateUnder(
             Path baseDir, @Nullable String envName, Map<String, String> variables) {
         List<String> errors = new ArrayList<>();
         YamlFileScanner scanner = new YamlFileScanner();
@@ -148,7 +153,7 @@ public class ConfigValidator {
         if (projectConfigFile == null) {
             errors.add("migraphe.yaml: Project configuration file not found");
             // Without migraphe.yaml no further validation is meaningful.
-            return new ValidationOutput(errors, 0, 0);
+            return new Checked(errors, Set.of(), Set.of());
         }
 
         // Resolve the scan root: baseDir/scan-root if project.scan-root is set, otherwise baseDir.
@@ -204,7 +209,7 @@ public class ConfigValidator {
                             variables);
         } catch (RuntimeException e) {
             errors.add(e.getMessage());
-            return new ValidationOutput(errors, 0, 0);
+            return new Checked(errors, Set.of(), Set.of());
         }
 
         Set<String> targetIdsWithFile = new HashSet<>();
@@ -322,7 +327,14 @@ public class ConfigValidator {
         checkedTargetIds.addAll(unreadableTargetIds);
         Set<NodeId> checkedTaskIds = new HashSet<>(taskIds);
         checkedTaskIds.addAll(unreadableTaskIds);
-        return new ValidationOutput(errors, checkedTargetIds.size(), checkedTaskIds.size());
+        return new Checked(errors, checkedTargetIds, checkedTaskIds);
+    }
+
+    /** What one configuration's validation found: its errors and the ids it checked. */
+    private record Checked(List<String> errors, Set<String> targetIds, Set<NodeId> taskIds) {
+        ValidationOutput output() {
+            return new ValidationOutput(errors, targetIds.size(), taskIds.size());
+        }
     }
 
     /** Internal holder for the fields of a task needed during validation. */

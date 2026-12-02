@@ -960,6 +960,52 @@ class ConfigValidatorTest {
                         "tasks/test-db/002_blank.yaml: Missing required property 'target'");
     }
 
+    @Test
+    void shouldCountEveryIdCheckedUnderAnyConfigurationWhenEveryOverlayIsChecked()
+            throws IOException {
+        createValidProject(tempDir);
+        Path environmentsDir = tempDir.resolve("environments");
+        Files.createDirectories(environmentsDir);
+        Files.writeString(
+                environmentsDir.resolve("dev.yaml"),
+                """
+                target:
+                  dev-db:
+                    type: postgresql
+                    jdbc_url: jdbc:postgresql://localhost:5432/dev
+                    username: dev
+                    password: dev
+                task:
+                  test-db/002_seed:
+                    name: Seed users
+                    target: dev-db
+                    up: INSERT INTO users DEFAULT VALUES;
+                    down: DELETE FROM users;
+                """);
+        Files.writeString(
+                environmentsDir.resolve("prod.yaml"),
+                """
+                target:
+                  prod-db:
+                    type: postgresql
+                    jdbc_url: jdbc:postgresql://localhost:5432/prod
+                    username: prod
+                    password: prod
+                task:
+                  test-db/003_audit:
+                    name: Audit users
+                    target: prod-db
+                    up: CREATE TABLE audit (id SERIAL PRIMARY KEY);
+                    down: DROP TABLE audit;
+                """);
+
+        ConfigValidator.ValidationOutput result = validator.validate(tempDir);
+
+        assertThat(result.errors()).isEmpty();
+        assertThat(result.targetCount()).isEqualTo(3);
+        assertThat(result.taskCount()).isEqualTo(3);
+    }
+
     private void createValidProject(Path baseDir) throws IOException {
         String projectYaml =
                 """
