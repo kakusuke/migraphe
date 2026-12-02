@@ -11,13 +11,13 @@ Claude session records. Newest entries first. This is the only place session rec
 - **構文の壊れたファイルは、そのファイルに対して 1 回だけ報告する**。overlay が同じ id のキーを設定していると、ファイルのない task・target としても重ねて報告していた。
 - **空文字の `type`・`name`・`target` は未記入として報告する**。ロードと同じ扱い。「Unknown plugin type ''」「Target '' not found」ではなく「Missing required property」になる。
 - **引用符つきでフィールドのない task キー（`task."db1/v1.0"`）を壊れたキーとして報告する**。引用符なしの場合と同じ扱い。これまでは id として拾い、name と target の欠落として報告していた。
-- **CLI の `validate` で、ファイルのない task・target のエラーを tasks・targets 欄に出す。見出しの件数はファイル数でなく、検査した id の数**（`Checking tasks (4)...`。ユーザー判断）。ガイドの出力例も直した。
+- **CLI の `validate` で、ファイルのない task・target のエラーを tasks・targets 欄に出す。見出しの件数はファイル数でなく、検査した id の数**（`Checking tasks (4)...`。ユーザー判断）。構文エラーで読めなかったファイルの id も数える（ユーザー判断。そのファイルの id に対してエラーを出す扱いと揃える）。ガイドの出力例も直した。
 - **取り消し：-D と変数では task を定義できないようにする変更（`yamlPropertyNames`）を入れたが、revert した。** ユーザーから「なぜ制約をつけるのか、シンプルなほうがいい」と指摘を受けた。決定 37 のとおり、どのソースの `task.*` キーでも task を定義する。打ち間違えた id は target のない task になって読み込みエラーになるので、黙って通ることはない。却下の理由を決定 37 に書いた。
 - ドキュメント：
   - 決定 37 の見出しの日付（2026-11-25 → 2026-11-13）を直し、上の内容を書き加えた。
   - ガイド（英・日）の「ドットを含む id は引用符で囲む」は誤りだった。overlay ではそのまま書き、`-D` や Gradle 変数ではキーの中で `task."<id>".…` と引用符で囲む。
   - tidy-notes に「null 判定をヘルパーに出すと NullAway が追えない」を追記した。
-- Tests: core・cli・gradle-plugin 100% passing。TDD 6 サイクル、すべて cycle-verifier で closed。
+- Tests: core・cli・gradle-plugin 100% passing。TDD 7 サイクル、すべて cycle-verifier で closed（1 サイクルは過剰実装の指摘を受けて削り、残った判断をユーザーに確認して次のサイクルで入れ直した）。
 
 ### 2026-12-02 (Session 85)
 

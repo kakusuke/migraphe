@@ -263,6 +263,24 @@ class ValidateCommandTest {
                 .doesNotContain("Checking other configuration...");
     }
 
+    @Test
+    void shouldCountAnUnparsableFileInItsSection() throws IOException {
+        createValidProject(tempDir);
+        Files.writeString(tempDir.resolve("targets/broken-db.yaml"), "type: [unclosed\n");
+        Files.writeString(tempDir.resolve("tasks/test-db/002_broken.yaml"), "name: [unclosed\n");
+        ValidateCommand command = new ValidateCommand(tempDir, pluginRegistry, null, false);
+
+        command.execute();
+
+        String newline = System.lineSeparator();
+        assertThat(outputStream.toString(StandardCharsets.UTF_8))
+                .contains("Checking targets (2)... FAIL" + newline + "  × targets/broken-db.yaml:")
+                .contains(
+                        "Checking tasks (2)... FAIL"
+                                + newline
+                                + "  × tasks/test-db/002_broken.yaml:");
+    }
+
     private void createValidProject(Path baseDir) throws IOException {
         String projectYaml =
                 """

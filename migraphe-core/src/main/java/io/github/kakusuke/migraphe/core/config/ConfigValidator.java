@@ -254,7 +254,11 @@ public class ConfigValidator {
         List<String> cycleErrors = detectCycles(validTasks);
         errors.addAll(cycleErrors);
 
-        return new ValidationOutput(errors, targetIds.size(), taskIds.size());
+        Set<String> checkedTargetIds = new HashSet<>(targetIds);
+        checkedTargetIds.addAll(unreadableTargetIds);
+        Set<NodeId> checkedTaskIds = new HashSet<>(taskIds);
+        checkedTaskIds.addAll(unreadableTaskIds);
+        return new ValidationOutput(errors, checkedTargetIds.size(), checkedTaskIds.size());
     }
 
     /** Internal holder for the fields of a task needed during validation. */
