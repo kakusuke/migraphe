@@ -859,6 +859,60 @@ class ConfigLoaderTest {
     }
 
     @Test
+    void shouldNameTheTaskSourceWhenItsEnabledCannotBeRead(@TempDir Path tempDir)
+            throws IOException {
+        Files.writeString(
+                tempDir.resolve("migraphe.yaml"),
+                """
+                project:
+                  name: test
+                history:
+                  target: db1
+                """);
+        Path targetsDir = tempDir.resolve("targets");
+        Files.createDirectories(targetsDir);
+        Files.writeString(targetsDir.resolve("db1.yaml"), "type: noop\n");
+        Path tasksDir = tempDir.resolve("tasks/db1");
+        Files.createDirectories(tasksDir);
+        Path seedFile = tasksDir.resolve("seed.yaml");
+        Files.writeString(
+                seedFile,
+                """
+                name: Seed
+                target: db1
+                enabled: ture
+                up: SELECT 1;
+                """);
+        Path environmentsDir = tempDir.resolve("environments");
+        Files.createDirectories(environmentsDir);
+        Files.writeString(
+                environmentsDir.resolve("dev.yaml"),
+                """
+                task:
+                  db1/seed:
+                    enabled: true
+                  db1/extra:
+                    name: Extra
+                    target: db1
+                    enabled: ${task.db1/extra.enabled}
+                    up: SELECT 1;
+                """);
+        PluginRegistry pluginRegistry = new PluginRegistry();
+        pluginRegistry.loadFromClasspath();
+        ConfigLoader loader = new ConfigLoader();
+        SmallRyeConfig baseConfig = loader.loadConfig(tempDir, null);
+        SmallRyeConfig devConfig = loader.loadConfig(tempDir, "dev");
+
+        assertThatThrownBy(() -> loader.loadTaskDefinitions(tempDir, baseConfig, pluginRegistry))
+                .isInstanceOf(ConfigurationException.class)
+                .hasMessageContaining("task file " + seedFile)
+                .hasMessageContaining("ture");
+        assertThatThrownBy(() -> loader.loadTaskDefinitions(tempDir, devConfig, pluginRegistry))
+                .isInstanceOf(ConfigurationException.class)
+                .hasMessageContaining("task db1/extra (no task file; defined by task.* keys)");
+    }
+
+    @Test
     void shouldKeepRawTaggedOverlayValueExactlyAsWritten(@TempDir Path tempDir) throws IOException {
         Files.writeString(
                 tempDir.resolve("migraphe.yaml"),

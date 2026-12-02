@@ -256,7 +256,18 @@ public class ConfigLoader {
         Map<NodeId, TaskDefinition<?>> taskDefinitions = new LinkedHashMap<>();
 
         for (NodeId nodeId : extractTaskIds(mainConfig)) {
-            if (Boolean.FALSE.equals(declaredEnabled(mainConfig, nodeId))) {
+            Boolean enabled;
+            try {
+                enabled = declaredEnabled(mainConfig, nodeId);
+            } catch (RuntimeException e) {
+                throw new ConfigurationException(
+                        "Failed to load "
+                                + describeTaskSource(nodeId, taskFiles.get(nodeId))
+                                + ": "
+                                + e.getMessage(),
+                        e);
+            }
+            if (Boolean.FALSE.equals(enabled)) {
                 continue;
             }
             TaskDefinition<?> taskDef =
