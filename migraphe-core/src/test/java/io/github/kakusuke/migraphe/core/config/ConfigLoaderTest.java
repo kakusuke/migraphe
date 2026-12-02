@@ -528,6 +528,250 @@ class ConfigLoaderTest {
     }
 
     @Test
+    void shouldOverrideATaskValueFromAnEnvironmentOverlay(@TempDir Path tempDir)
+            throws IOException {
+        Files.writeString(
+                tempDir.resolve("migraphe.yaml"),
+                """
+                project:
+                  name: test
+                history:
+                  target: db1
+                """);
+        Path targetsDir = tempDir.resolve("targets");
+        Files.createDirectories(targetsDir);
+        Files.writeString(targetsDir.resolve("db1.yaml"), "type: noop\n");
+        Path tasksDir = tempDir.resolve("tasks/db1");
+        Files.createDirectories(tasksDir);
+        Files.writeString(
+                tasksDir.resolve("greet.yaml"),
+                """
+                name: from the task file
+                target: db1
+                up: SELECT 1;
+                """);
+        Path environmentsDir = tempDir.resolve("environments");
+        Files.createDirectories(environmentsDir);
+        Files.writeString(
+                environmentsDir.resolve("dev.yaml"),
+                """
+                task:
+                  db1/greet:
+                    name: from the overlay
+                """);
+        PluginRegistry pluginRegistry = new PluginRegistry();
+        pluginRegistry.loadFromClasspath();
+        ConfigLoader loader = new ConfigLoader();
+
+        TaskDefinition<?> overridden =
+                loader.loadTaskDefinitions(
+                                tempDir, loader.loadConfig(tempDir, "dev"), pluginRegistry)
+                        .get(NodeId.of("db1/greet"));
+
+        assertThat(overridden.name()).isEqualTo("from the overlay");
+    }
+
+    @Test
+    void shouldOverrideATaskWhoseIdContainsADotFromAnEnvironmentOverlay(@TempDir Path tempDir)
+            throws IOException {
+        Files.writeString(
+                tempDir.resolve("migraphe.yaml"),
+                """
+                project:
+                  name: test
+                history:
+                  target: db1
+                """);
+        Path targetsDir = tempDir.resolve("targets");
+        Files.createDirectories(targetsDir);
+        Files.writeString(targetsDir.resolve("db1.yaml"), "type: noop\n");
+        Path tasksDir = tempDir.resolve("tasks/db1");
+        Files.createDirectories(tasksDir);
+        Files.writeString(
+                tasksDir.resolve("v1.2.yaml"),
+                """
+                name: from the task file
+                target: db1
+                up: SELECT 1;
+                """);
+        Path environmentsDir = tempDir.resolve("environments");
+        Files.createDirectories(environmentsDir);
+        Files.writeString(
+                environmentsDir.resolve("dev.yaml"),
+                """
+                task:
+                  db1/v1.2:
+                    name: from the overlay
+                """);
+        PluginRegistry pluginRegistry = new PluginRegistry();
+        pluginRegistry.loadFromClasspath();
+        ConfigLoader loader = new ConfigLoader();
+
+        TaskDefinition<?> overridden =
+                loader.loadTaskDefinitions(
+                                tempDir, loader.loadConfig(tempDir, "dev"), pluginRegistry)
+                        .get(NodeId.of("db1/v1.2"));
+
+        assertThat(overridden.name()).isEqualTo("from the overlay");
+    }
+
+    @Test
+    void shouldDiscoverATaskDefinedOnlyByConfigurationKeys(@TempDir Path tempDir)
+            throws IOException {
+        Files.writeString(
+                tempDir.resolve("migraphe.yaml"),
+                """
+                project:
+                  name: test
+                history:
+                  target: db1
+                """);
+        Path targetsDir = tempDir.resolve("targets");
+        Files.createDirectories(targetsDir);
+        Files.writeString(targetsDir.resolve("db1.yaml"), "type: noop\n");
+        Path environmentsDir = tempDir.resolve("environments");
+        Files.createDirectories(environmentsDir);
+        Files.writeString(
+                environmentsDir.resolve("dev.yaml"),
+                """
+                task:
+                  db1/seed:
+                    name: Seed
+                    target: db1
+                    up: SELECT 1;
+                """);
+        PluginRegistry pluginRegistry = new PluginRegistry();
+        pluginRegistry.loadFromClasspath();
+        ConfigLoader loader = new ConfigLoader();
+
+        Map<NodeId, TaskDefinition<?>> tasks =
+                loader.loadTaskDefinitions(
+                        tempDir, loader.loadConfig(tempDir, "dev"), pluginRegistry);
+
+        assertThat(tasks).containsOnlyKeys(NodeId.of("db1/seed"));
+        assertThat(tasks.get(NodeId.of("db1/seed")).name()).isEqualTo("Seed");
+    }
+
+    @Test
+    void shouldLoadTasksInIdOrder(@TempDir Path tempDir) throws IOException {
+        Files.writeString(
+                tempDir.resolve("migraphe.yaml"),
+                """
+                project:
+                  name: test
+                history:
+                  target: db1
+                """);
+        Path targetsDir = tempDir.resolve("targets");
+        Files.createDirectories(targetsDir);
+        Files.writeString(targetsDir.resolve("db1.yaml"), "type: noop\n");
+        Path tasksDir = tempDir.resolve("tasks/db1");
+        Files.createDirectories(tasksDir);
+        for (String name : List.of("005_e", "001_a", "004_d", "002_b", "003_c")) {
+            Files.writeString(
+                    tasksDir.resolve(name + ".yaml"),
+                    """
+                    name: %s
+                    target: db1
+                    up: SELECT 1;
+                    """
+                            .formatted(name));
+        }
+        Path environmentsDir = tempDir.resolve("environments");
+        Files.createDirectories(environmentsDir);
+        Files.writeString(
+                environmentsDir.resolve("dev.yaml"),
+                """
+                task:
+                  db1/000_seed:
+                    name: Seed
+                    target: db1
+                    up: SELECT 1;
+                """);
+        PluginRegistry pluginRegistry = new PluginRegistry();
+        pluginRegistry.loadFromClasspath();
+        ConfigLoader loader = new ConfigLoader();
+
+        Map<NodeId, TaskDefinition<?>> tasks =
+                loader.loadTaskDefinitions(
+                        tempDir, loader.loadConfig(tempDir, "dev"), pluginRegistry);
+
+        assertThat(tasks.keySet())
+                .containsExactly(
+                        NodeId.of("db1/000_seed"),
+                        NodeId.of("db1/001_a"),
+                        NodeId.of("db1/002_b"),
+                        NodeId.of("db1/003_c"),
+                        NodeId.of("db1/004_d"),
+                        NodeId.of("db1/005_e"));
+    }
+
+    @Test
+    void shouldNameATaskNoFileDeclaresByItsIdWhenItFailsToLoad(@TempDir Path tempDir)
+            throws IOException {
+        Files.writeString(
+                tempDir.resolve("migraphe.yaml"),
+                """
+                project:
+                  name: test
+                history:
+                  target: db1
+                """);
+        Path targetsDir = tempDir.resolve("targets");
+        Files.createDirectories(targetsDir);
+        Files.writeString(targetsDir.resolve("db1.yaml"), "type: noop\n");
+        Path environmentsDir = tempDir.resolve("environments");
+        Files.createDirectories(environmentsDir);
+        Files.writeString(
+                environmentsDir.resolve("dev.yaml"),
+                """
+                task:
+                  db1/seed:
+                    name: Seed
+                """);
+        PluginRegistry pluginRegistry = new PluginRegistry();
+        pluginRegistry.loadFromClasspath();
+        ConfigLoader loader = new ConfigLoader();
+        SmallRyeConfig config = loader.loadConfig(tempDir, "dev");
+
+        assertThatThrownBy(() -> loader.loadTaskDefinitions(tempDir, config, pluginRegistry))
+                .isInstanceOf(ConfigurationException.class)
+                .hasMessageContaining(
+                        "task db1/seed (no task file; defined by task.* keys) has no target");
+    }
+
+    @Test
+    void shouldRejectATaskKeyThatNamesNoField(@TempDir Path tempDir) throws IOException {
+        Files.writeString(
+                tempDir.resolve("migraphe.yaml"),
+                """
+                project:
+                  name: test
+                history:
+                  target: db1
+                """);
+        Path targetsDir = tempDir.resolve("targets");
+        Files.createDirectories(targetsDir);
+        Files.writeString(targetsDir.resolve("db1.yaml"), "type: noop\n");
+        Path environmentsDir = tempDir.resolve("environments");
+        Files.createDirectories(environmentsDir);
+        Files.writeString(
+                environmentsDir.resolve("dev.yaml"),
+                """
+                task:
+                  db1/seed: Seed
+                """);
+        PluginRegistry pluginRegistry = new PluginRegistry();
+        pluginRegistry.loadFromClasspath();
+        ConfigLoader loader = new ConfigLoader();
+        SmallRyeConfig config = loader.loadConfig(tempDir, "dev");
+
+        assertThatThrownBy(() -> loader.loadTaskDefinitions(tempDir, config, pluginRegistry))
+                .isInstanceOf(ConfigurationException.class)
+                .hasMessageContaining("task.db1/seed");
+    }
+
+    @Test
     void shouldKeepRawTaggedOverlayValueExactlyAsWritten(@TempDir Path tempDir) throws IOException {
         Files.writeString(
                 tempDir.resolve("migraphe.yaml"),

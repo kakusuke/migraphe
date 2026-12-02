@@ -7,17 +7,21 @@ import io.github.kakusuke.migraphe.api.spi.TaskDefinition;
 import io.github.kakusuke.migraphe.core.plugin.PluginRegistry;
 import io.smallrye.config.SmallRyeConfig;
 import io.smallrye.config.SmallRyeConfigBuilder;
-import io.smallrye.config.source.yaml.YamlConfigSource;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
+import java.util.stream.Collectors;
 import java.util.stream.StreamSupport;
+import org.eclipse.microprofile.config.spi.ConfigSource;
 import org.jspecify.annotations.Nullable;
 import org.yaml.snakeyaml.error.YAMLException;
 
@@ -105,7 +109,6 @@ public class ConfigLoader {
     public SmallRyeConfig loadConfig(
             Path baseDir, @Nullable String envName, Map<String, String> variables) {
         YamlFileScanner scanner = new YamlFileScanner();
-        TaskIdGenerator idGenerator = new TaskIdGenerator();
 
         // 1. Discover the project config file (migraphe.yaml).
         Path projectConfigFile = scanner.findProjectConfig(baseDir);
@@ -119,23 +122,13 @@ public class ConfigLoader {
         List<Path> targetFiles = scanner.scanTargetFiles(scanRoot);
 
         // 3. Scan the task files (tasks/**/*.yaml) and generate their task ids.
-        List<Path> taskFilePaths = scanner.scanTaskFiles(scanRoot);
-        Map<NodeId, Path> taskFiles = new HashMap<>();
-        for (Path taskFile : taskFilePaths) {
-            NodeId taskId = idGenerator.generateTaskId(scanRoot, taskFile);
-            taskFiles.put(taskId, taskFile);
-        }
+        Map<NodeId, Path> taskFiles = scanTaskFiles(scanner, scanRoot);
 
         // 4. Build the merged MultiFileYamlConfigSource.
         MultiFileYamlConfigSource multiFileSource =
                 new MultiFileYamlConfigSource(projectConfigFile, targetFiles, taskFiles);
 
-        // 5. Build the SmallRyeConfigBuilder.
-        // Note: only ProjectConfig is bound via withMapping. TargetConfig and TaskConfig live under
-        // dynamic prefixes and must be retrieved programmatically.
-        SmallRyeConfigBuilder builder = new SmallRyeConfigBuilder().addDefaultInterceptors();
-
-        // 6. Load the environment override file if present (ordinal 500).
+        // 5. Load the environment override file if present (ordinal 500).
         Path envFile = envName != null ? scanner.findEnvironmentFile(scanRoot, envName) : null;
 
         if (envName != null && envFile == null) {
@@ -143,29 +136,49 @@ public class ConfigLoader {
                     environmentNotFoundMessage(scanner, scanRoot, envName));
         }
 
+        ConfigSource envSource = null;
         if (envFile != null) {
             try {
-                YamlConfigSource envSource =
-                        MultiFileYamlConfigSource.rawAwareYamlSource(envFile, 500);
-                // Register the environment file and the MultiFileYamlConfigSource together.
-                builder.withSources(envSource, multiFileSource);
+                envSource = MultiFileYamlConfigSource.rawAwareYamlSource(envFile, 500);
             } catch (IOException | YAMLException e) {
                 throw new ConfigurationException("Failed to load environment file: " + envFile, e);
             }
+        }
+
+        return buildConfig(multiFileSource, envSource, variables);
+    }
+
+    /**
+     * Stacks the merged YAML files, the environment overlay, the OS environment, system properties
+     * and explicit variables into one config (see the class documentation for the precedence).
+     *
+     * @param multiFileSource the merged YAML files
+     * @param envSource the environment overlay at ordinal 500, or {@code null} for none
+     * @param variables externally-supplied variables (ordinal 600); ignored when empty
+     * @return the built config
+     */
+    static SmallRyeConfig buildConfig(
+            MultiFileYamlConfigSource multiFileSource,
+            @Nullable ConfigSource envSource,
+            Map<String, String> variables) {
+        // Note: only ProjectConfig is bound via withMapping. TargetConfig and TaskConfig live under
+        // dynamic prefixes and must be retrieved programmatically.
+        SmallRyeConfigBuilder builder = new SmallRyeConfigBuilder().addDefaultInterceptors();
+
+        if (envSource != null) {
+            builder.withSources(envSource, multiFileSource);
         } else {
-            // No environment file: register only the MultiFileYamlConfigSource.
             builder.withSources(multiFileSource);
         }
 
-        // 7. Register System.getenv() under env.<NAME> keys (ordinal 300): referenced as
-        // ${env.VAR}.
+        // Register System.getenv() under env.<NAME> keys (ordinal 300): referenced as ${env.VAR}.
         Map<String, String> envVars = new HashMap<>();
         for (Map.Entry<String, String> entry : System.getenv().entrySet()) {
             envVars.put("env." + entry.getKey(), entry.getValue());
         }
         builder.withSources(new MapConfigSource(envVars, 300));
 
-        // 8. Register system properties under their raw keys (ordinal 400): referenced as ${name}.
+        // Register system properties under their raw keys (ordinal 400): referenced as ${name}.
         Map<String, String> sysProps = new HashMap<>();
         for (Map.Entry<Object, Object> entry : System.getProperties().entrySet()) {
             if (entry.getKey() instanceof String k && entry.getValue() instanceof String v) {
@@ -174,12 +187,11 @@ public class ConfigLoader {
         }
         builder.withSources(new MapConfigSource(sysProps, 400));
 
-        // 9. Register explicit variables, if any, at the highest precedence (ordinal 600).
+        // Register explicit variables, if any, at the highest precedence (ordinal 600).
         if (!variables.isEmpty()) {
             builder.withSources(new MapConfigSource(variables));
         }
 
-        // 10. Configure the mapping and validation.
         builder.withMapping(ProjectConfig.class).withValidateUnknown(false); // allow unmapped keys
 
         return builder.build();
@@ -211,36 +223,39 @@ public class ConfigLoader {
     }
 
     /**
-     * Loads a {@link TaskDefinition} for every file under the {@code tasks/} directory.
+     * Loads a {@link TaskDefinition} for every task.
      *
-     * <p>The files only say which tasks exist; each task's values are read from its keys in {@code
-     * mainConfig} (see {@link #loadTaskDefinition}), so they are expanded and can be overridden.
+     * <p>Task ids are discovered from the {@code task.*} keys of the merged config, as target ids
+     * are from {@code target.*}: a task file contributes its keys under the id its path gives, and
+     * a key whose id has no file defines a task of that id. Each task's {@code target} field
+     * selects a target whose {@code type} identifies the plugin; the task's keys are then mapped
+     * onto that plugin's task-definition type.
+     *
+     * <p>The task files are scanned only to name them when a task fails to load: a task's values
+     * come from {@code mainConfig}, so they are expanded and can be overridden.
      *
      * @param baseDir the project base directory (the scan root is resolved internally from {@code
      *     project.scan-root})
      * @param mainConfig the merged main config holding the {@code task.*} and {@code target.*} keys
      * @param pluginRegistry the registry used to resolve plugins by type
-     * @return a map from task {@link NodeId} to its loaded {@link TaskDefinition}, in scan order
-     * @throws ConfigurationException if a task's target type is unknown or one of its values cannot
-     *     be resolved
+     * @return a map from task {@link NodeId} to its loaded {@link TaskDefinition}, in id order
+     * @throws ConfigurationException if a task fails to load, naming its task file or, for a task
+     *     no file declares, its id
      */
     public Map<NodeId, TaskDefinition<?>> loadTaskDefinitions(
             Path baseDir, SmallRyeConfig mainConfig, PluginRegistry pluginRegistry) {
 
         YamlFileScanner scanner = new YamlFileScanner();
-        TaskIdGenerator idGenerator = new TaskIdGenerator();
-        Map<NodeId, TaskDefinition<?>> taskDefinitions = new LinkedHashMap<>();
-
-        // Scan all YAML files under the tasks/ directory.
         Path projectConfigFile = scanner.findProjectConfig(baseDir);
         Path scanRoot =
                 projectConfigFile != null ? resolveScanRoot(baseDir, projectConfigFile) : baseDir;
-        List<Path> taskFiles = scanner.scanTaskFiles(scanRoot);
+        Map<NodeId, Path> taskFiles = scanTaskFiles(scanner, scanRoot);
 
-        for (Path taskFile : taskFiles) {
-            NodeId nodeId = idGenerator.generateTaskId(scanRoot, taskFile);
+        Map<NodeId, TaskDefinition<?>> taskDefinitions = new LinkedHashMap<>();
+
+        for (NodeId nodeId : extractTaskIds(mainConfig)) {
             TaskDefinition<?> taskDef =
-                    loadTaskDefinition(nodeId, taskFile, mainConfig, pluginRegistry);
+                    loadTaskDefinition(nodeId, taskFiles.get(nodeId), mainConfig, pluginRegistry);
             taskDefinitions.put(nodeId, taskDef);
         }
 
@@ -367,7 +382,7 @@ public class ConfigLoader {
      * @param config the merged config to inspect
      * @return the distinct target ids found
      */
-    private Set<String> extractTargetIds(SmallRyeConfig config) {
+    static Set<String> extractTargetIds(SmallRyeConfig config) {
         Set<String> targetIds = new HashSet<>();
 
         StreamSupport.stream(config.getPropertyNames().spliterator(), false)
@@ -384,45 +399,121 @@ public class ConfigLoader {
     }
 
     /**
-     * Loads a single {@link TaskDefinition} from the task's {@code task.<id>.} keys in {@code
-     * mainConfig}.
+     * Extracts the set of task ids from the {@code task.*} property names of the config. An id
+     * holding a dot is quoted in its keys (see {@link MultiFileYamlConfigSource#taskKeyPrefix}).
+     *
+     * @param config the merged config to inspect
+     * @return the distinct task ids found, in id order so that independent tasks keep one order
+     */
+    static Set<NodeId> extractTaskIds(SmallRyeConfig config) {
+        return extractTaskIds(
+                config,
+                message -> {
+                    throw new ConfigurationException(message);
+                });
+    }
+
+    /**
+     * Extracts the task ids as {@link #extractTaskIds(SmallRyeConfig)} does, handing the message
+     * for each key that names no field to {@code onMalformedKey} and skipping that key.
+     *
+     * @param config the merged config to inspect
+     * @param onMalformedKey receives the message for each key that names no field
+     * @return the distinct task ids found among the well-formed keys, in id order
+     */
+    static Set<NodeId> extractTaskIds(SmallRyeConfig config, Consumer<String> onMalformedKey) {
+        Set<NodeId> taskIds = new LinkedHashSet<>();
+        for (String name : config.getPropertyNames()) {
+            if (!name.startsWith("task.")) {
+                continue;
+            }
+            String rest = name.substring("task.".length());
+            boolean quoted = rest.startsWith("\"");
+            int end = quoted ? rest.indexOf('"', 1) : rest.indexOf('.');
+            if (end < 0 || (quoted && !rest.startsWith(".", end + 1))) {
+                onMalformedKey.accept(
+                        "A task key must name a field of the task, such as "
+                                + name
+                                + ".name: "
+                                + name);
+                continue;
+            }
+            String id = quoted ? rest.substring(1, end) : rest.substring(0, end);
+            taskIds.add(NodeId.of(id));
+        }
+        return taskIds.stream()
+                .sorted(Comparator.comparing(NodeId::value))
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+    }
+
+    /**
+     * Lists the task files under {@code scanRoot}, keyed by the task id each one's path gives.
+     *
+     * @param scanner the scanner that finds the files
+     * @param scanRoot the scan root holding {@code tasks/}
+     * @return the task files by id
+     */
+    private static Map<NodeId, Path> scanTaskFiles(YamlFileScanner scanner, Path scanRoot) {
+        TaskIdGenerator idGenerator = new TaskIdGenerator();
+        Map<NodeId, Path> taskFiles = new HashMap<>();
+        for (Path taskFile : scanner.scanTaskFiles(scanRoot)) {
+            taskFiles.put(idGenerator.generateTaskId(scanRoot, taskFile), taskFile);
+        }
+        return taskFiles;
+    }
+
+    /**
+     * Loads a single {@link TaskDefinition} from the task's task keys ({@link
+     * MultiFileYamlConfigSource#taskKeyPrefix}) in {@code mainConfig}.
      *
      * <p>First reads just the {@code target} field, looks up that target's {@code type} in {@code
      * mainConfig}, resolves the plugin, then maps the task's keys onto the plugin's task-definition
      * type. Reading them from {@code mainConfig} rather than from the file is what lets a task's
      * values be expanded and overridden the way a target's are.
      *
-     * @param nodeId the task's id, which names its {@code task.<id>.} keys in {@code mainConfig}
-     * @param taskFile the path to the task file, named in error messages
+     * @param nodeId the task's id, which names its task keys ({@link
+     *     MultiFileYamlConfigSource#taskKeyPrefix}) in {@code mainConfig}
+     * @param taskFile the task file, named in error messages; {@code null} for a task only {@code
+     *     task.*} keys define
      * @param mainConfig the merged main config, used to look up the target's type
      * @param pluginRegistry the registry used to resolve the plugin by type
      * @return the loaded task definition
-     * @throws ConfigurationException naming {@code taskFile}, whatever stopped the load: a value
-     *     that cannot be resolved, no target, a target with no usable type or no plugin, or a field
-     *     the plugin's mapping rejects
+     * @throws ConfigurationException naming {@code taskFile} (or, without one, the task's id),
+     *     whatever stopped the load: a value that cannot be resolved, no target, a target with no
+     *     usable type or no plugin, or a field the plugin's mapping rejects
      */
     public TaskDefinition<?> loadTaskDefinition(
             NodeId nodeId,
-            Path taskFile,
+            @Nullable Path taskFile,
             SmallRyeConfig mainConfig,
             PluginRegistry pluginRegistry) {
+        String source = describeTaskSource(nodeId, taskFile);
         try {
-            return mapTaskDefinition(nodeId, taskFile, mainConfig, pluginRegistry);
+            return mapTaskDefinition(nodeId, source, mainConfig, pluginRegistry);
         } catch (ConfigurationException e) {
             throw e;
         } catch (RuntimeException e) {
-            throw new ConfigurationException(
-                    "Failed to load task file: " + taskFile + ": " + e.getMessage(), e);
+            throw new ConfigurationException("Failed to load " + source + ": " + e.getMessage(), e);
         }
     }
 
     /**
+     * Where a task comes from, as an error message names it: its file, or — for a task only {@code
+     * task.*} keys define, such as one an environment overlay adds — its id.
+     */
+    private static String describeTaskSource(NodeId nodeId, @Nullable Path taskFile) {
+        return taskFile != null
+                ? "task file " + taskFile
+                : "task " + nodeId.value() + " (no task file; defined by task.* keys)";
+    }
+
+    /**
      * Does the work of {@link #loadTaskDefinition}, throwing whatever SmallRye or the registry
-     * throws; the caller is what puts the task file's name on it.
+     * throws; the caller is what puts the task's source on it.
      */
     private TaskDefinition<?> mapTaskDefinition(
             NodeId nodeId,
-            Path taskFile,
+            String source,
             SmallRyeConfig mainConfig,
             PluginRegistry pluginRegistry) {
         PrefixedConfigSource taskSource =
@@ -432,7 +523,7 @@ public class ConfigLoader {
         // 1. Read only the target field first.
         String targetId = taskSource.getValue("target");
         if (targetId == null || targetId.isEmpty()) {
-            throw new ConfigurationException("Task file has no target: " + taskFile);
+            throw new ConfigurationException("The " + source + " has no target");
         }
 
         // 2. Look up the target's type. A required read, so that a type that is missing or

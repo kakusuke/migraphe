@@ -2,6 +2,49 @@
 
 Claude session records. Newest entries first. This is the only place session records live — [CLAUDE.md](../CLAUDE.md) holds norms, not history.
 
+### 2026-12-02 (Session 86)
+
+**PR #98 の 2 回目のコードレビューで挙がった指摘（重要 3 件、軽微 6 件）を直した。方針の分かれる 3 点はユーザーに 1 つずつ確認して決めた。**
+
+- **task の並び順を id の辞書順にした**（ユーザー判断）。キーの集め方で順序が変わると、依存関係のない task 同士の実行順が変わる。
+- **target の値を、ロードと同じくプラグインの target 定義にマッピングして検査する**。`username` の欠落や、`type` 以外のキーにある解決できない `${...}` を `validate` が見逃していた。これに伴い、必須項目の欠けていた既存テストのフィクスチャを補った。
+- **構文の壊れたファイルは、そのファイルに対して 1 回だけ報告する**。overlay が同じ id のキーを設定していると、ファイルのない task・target としても重ねて報告していた。
+- **空文字の `type`・`name`・`target` は未記入として報告する**。ロードと同じ扱い。「Unknown plugin type ''」「Target '' not found」ではなく「Missing required property」になる。
+- **引用符つきでフィールドのない task キー（`task."db1/v1.0"`）を壊れたキーとして報告する**。引用符なしの場合と同じ扱い。これまでは id として拾い、name と target の欠落として報告していた。
+- **CLI の `validate` で、ファイルのない task・target のエラーを tasks・targets 欄に出す。見出しの件数はファイル数でなく、検査した id の数**（`Checking tasks (4)...`。ユーザー判断）。構文エラーで読めなかったファイルの id も数える（ユーザー判断。そのファイルの id に対してエラーを出す扱いと揃える）。ガイドの出力例も直した。
+- **取り消し：-D と変数では task を定義できないようにする変更（`yamlPropertyNames`）を入れたが、revert した。** ユーザーから「なぜ制約をつけるのか、シンプルなほうがいい」と指摘を受けた。決定 37 のとおり、どのソースの `task.*` キーでも task を定義する。打ち間違えた id は target のない task になって読み込みエラーになるので、黙って通ることはない。却下の理由を決定 37 に書いた。
+- ドキュメント：
+  - 決定 37 の見出しの日付（2026-11-25 → 2026-11-13）を直し、上の内容を書き加えた。
+  - ガイド（英・日）の「ドットを含む id は引用符で囲む」は誤りだった。overlay ではそのまま書き、`-D` や Gradle 変数ではキーの中で `task."<id>".…` と引用符で囲む。
+  - tidy-notes に「null 判定をヘルパーに出すと NullAway が追えない」を追記した。
+- Tests: core・cli・gradle-plugin 100% passing。TDD 7 サイクル、すべて cycle-verifier で closed（1 サイクルは過剰実装の指摘を受けて削り、残った判断をユーザーに確認して次のサイクルで入れ直した）。
+
+### 2026-12-02 (Session 85)
+
+**PR #98 のコードレビューで挙がった 7 件をすべて直した。どれも「`validate` はロードと同じ解決で検査する」が成り立っていなかったケース。** あわせてマージ済みの PR #97 を取り込んだ（Session 84 の追記を参照）。
+
+- **Gradle の `migrapheValidate` が拡張の `variables` を使っていなかった**。値を展開するようになったので、ロードでは解決できる `${var}` を「展開できない」と報告していた。`ConfigValidator.validate` が variables を受け取り、Gradle タスクが渡す。
+- **target をファイルからしか見つけていなかった**。overlay だけで定義した target を指す task が「Target not found」になり、その target の `type` の誤りは見逃していた。ロードと同じ `ConfigLoader.extractTargetIds` を使う。
+- **自己参照の `${a}` で `validate` が例外で止まっていた**。SmallRye は自己参照を `getConfigValue` からでも `IllegalArgumentException`（SRCFG00025）で投げる。task と target の `type` の読み取りで `RuntimeException` を拾う。tidy-notes に罠として記録した。
+- **ファイルのない task・target のエラーが、存在しないファイル名を示していた**。ロードと同じく id で示す（`task <id> (no task file; defined by task.* keys)`）。ロード側のこの表示は、マージ時に足したまま未テストだったので、特性テストで固定した（変異を入れて落ちることを確認）。
+- **壊れた `task.*` キーが 1 つあると、他の task の検査がすべて止まっていた**。そのキーだけ報告して飛ばす。ロードは従来どおり最初の 1 つで止まる。
+- **overlay の project 値の型違い（`max-parallelism: abc`）で `validate` が例外で止まっていた**。報告して終える。
+- **CLI の `validate` が、ファイルに結び付かないエラーを表示していなかった**（監査で発見）。エラーをキーワードで各欄に振り分けており、上の 3 種はどの欄にも入らず「すべて OK、でも N 件のエラーで失敗」と出ていた。どの欄にも入らなかったエラーを最後に「Checking other configuration...」としてまとめて出す。
+- 英語版ユーザーガイドで `!raw` の段落から外れていた「`-D` の値は `\$` でエスケープ」の一文を元に戻した。
+- Tests: core・cli・gradle-plugin 100% passing。TDD 9 サイクル（うち 1 つは宣言した特性テスト）、すべて cycle-verifier で closed。
+
+### 2026-11-13 (Session 84)
+
+**決定 37 の残りを片付けた。`validate` を解決済みの設定の上に作り直し、task を `task.*` キーから見つけるようにした。** PR #97 に積む PR。
+
+2026-12-02 に、マージ済みの PR #97（Session 82・83）を取り込んで衝突を解消した。番号が重なったので、この記録を 84 に振り直した。キーから見つけた task のうち、ファイルのないもの（overlay だけで定義したもの）は読み込みエラーに task ファイル名の代わりに id を出す。
+
+- **overlay から task を上書きできていなかった**。`YamlConfigSource` は overlay の `task: {db1/x: …}` を `task.db1/x.*` に平坦化し、ドットを含むときだけ引用符で囲む。一方 task ファイルは常に `task."db1/x".*` で登録していた。SmallRye はキーを書かれたとおりに比べるので、overlay の上書きは一度も届いていなかった（実験で確認）。task のキーを SmallRye と同じ規則にした（`MultiFileYamlConfigSource.taskKeyPrefix`）。ドット入りの id もテストで固定した。
+- **task を `task.*` キーから見つける**（決定 37 の方式 i）。ファイルのない id のキーは、その id の task を定義する。`task: {db1/seed: Seed}` のように id の後にキーがないものは、`StringIndexOutOfBounds` ではなく、キーを示す `ConfigurationException` にした。
+- **`validate` をロードと同じ解決で検査する**。各ファイルを単体で構文検査してから、ロードと同じ設定スタック（`ConfigLoader.buildConfig` として切り出し）を組み、target の `type`、task の `name`・`target`・プラグインのマッピング・`dependencies` を解決後の値で検査する。`type: ${dbtype}`、overlay から来る `target:`、ファイルのない task への依存が正しく扱われる。
+- **解決できない `${...}` は `validate` で例外にせず報告する**。`getConfigValue` は展開失敗を握りつぶして値を null にし、`getValue`（と `PrefixedConfigSource`）は SRCFG00011 を投げる。読む箇所ごとに扱いが違うので、tidy-notes に罠として記録した。task の閉じていない `${` は、ロードでも `validate` でもプロパティ名つきのエラーになる（`validate` で実測）。前の PR で「値が黙って消える」と書いていた記述は、task については事実と違ったので直した。
+- Tests: core・cli 100% passing。TDD 9 サイクル、すべて cycle-verifier で closed。そのうち 2 サイクルは、テストのない分岐（ドット入り id の引用符、`continue`）を指摘されてテストを足し、ミューテーションで効いていることを確かめてから閉じた。
+
 ### 2026-11-25 (Session 83)
 
 **Session 82 の修正を 2 回目のコードレビューにかけ、挙がった 10 件のうち 5 件に対応した（修正 3 件、取り下げ 1 件、整理 1 件）。**

@@ -39,6 +39,9 @@ a smell, check how its siblings do it — the "smell" is usually the file's esta
 
 ## Traps that will bite again
 
+- **A `x == null || …` check moved into a helper blinds NullAway.** It cannot see that
+  `isMissing(x) == false` means `x` is non-null, and the next use of `x` fails to compile. The repo
+  has no `@Contract` / `@EnsuresNonNullIf`; adding one is not a tidy, so leave such checks inline
 - **`Comparator.comparingInt(T::f).reversed()`** inside `.thenComparing(...)` can lose its type
   parameter (JDK-8043371). Use the explicit witness: `Comparator.<T>comparingInt(T::f).reversed()`
 - **`String.replaceAll(regex, …)` recompiles every call.** If it runs per item of a traversal,
@@ -78,6 +81,9 @@ a smell, check how its siblings do it — the "smell" is usually the file's esta
   `getValue(name, String.class)` throws SRCFG00040 for a value that is merely empty
   (`dependencies: []`). `PrefixedConfigSource` reads with `getConfigValue` and falls back to
   `getValue` on `null` for exactly this pair — do not collapse it to either call alone
+- **A self-referencing `${a}` throws even from `getConfigValue`** — `IllegalArgumentException`
+  (SRCFG00025), not `NoSuchElementException`. A `catch` meant to turn "could not expand" into a
+  reported error must catch `RuntimeException`, or a self-reference escapes it
 - **Every plugin-supplied accessor `recordSuccess` calls is a new fault path, and they do not all
   degrade alike.** `fingerprintOf` catches and returns `null`, so a broken accessor costs the token
   but keeps the success record — the DDL is already committed and losing the record re-applies it.
@@ -670,12 +676,17 @@ a smell, check how its siblings do it — the "smell" is usually the file's esta
   `$`, and fails on a value holding an unclosed `${` — or, for an optional field, silently drops it. Likewise, a new site that reads a YAML file
   must go through the `!raw`-aware loader — a bare `new YamlConfigSource(url)` throws on the tag.
 
-- **`ConfigValidator` swallows most read failures, so an "accepts X" test cannot show its checks
-  ran.** `validateWithPlugin` drops any exception whose message lacks "required", and
-  `extractTaskInfo` returns `null` and the task silently leaves cycle detection. A file one of them
-  cannot read therefore *passes* `validate` with those checks skipped. When changing how the validator
-  reads a file, pin each read site with a test that expects that site's error, not only one that
-  expects a clean result.
+- **`ConfigValidator.validateWithPlugin` swallows failures, so an "accepts X" test cannot show its
+  check ran.** It drops any exception whose message lacks "required", so a task the plugin mapping
+  cannot read *passes* that check. When changing what the validator reads, pin each read site with a
+  test that expects that site's error, not only one that expects a clean result.
+
+- **`SmallRyeConfig.getConfigValue` and `getValue` disagree on an expression that cannot be
+  expanded.** `getConfigValue(k).getValue()` returns `null` — indistinguishable from an absent key
+  unless you also look at `getRawValue()` — while `getValue(k, String.class)` (and so
+  `PrefixedConfigSource`'s constructor, which reads every key under its prefix) throws
+  `NoSuchElementException` SRCFG00011. In the validator, which must accumulate rather than throw,
+  every site that reads the resolved config must handle the one it uses.
 
 ## A node has more than one history row
 

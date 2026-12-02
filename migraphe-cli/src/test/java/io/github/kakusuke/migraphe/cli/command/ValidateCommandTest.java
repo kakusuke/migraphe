@@ -197,6 +197,90 @@ class ValidateCommandTest {
         assertThat(outputStream.toString(StandardCharsets.UTF_8)).contains("prodction");
     }
 
+    @Test
+    void shouldShowEveryErrorIncludingThoseNotTiedToAFile() throws IOException {
+        // Given: オーバーレイが、壊れた task キー・target のない task・type の誤った target を定義する
+        createValidProject(tempDir);
+        Path environmentsDir = tempDir.resolve("environments");
+        Files.createDirectories(environmentsDir);
+        Files.writeString(
+                environmentsDir.resolve("production.yaml"),
+                """
+                task:
+                  test-db/broken: Broken
+                  test-db/003_seed:
+                    name: Seed
+                target:
+                  broken-db:
+                    type: not-a-registered-plugin
+                """);
+        ValidateCommand command = new ValidateCommand(tempDir, pluginRegistry, "production", false);
+
+        // When
+        int exitCode = command.execute();
+
+        // Then: どのエラーも出力に現れる
+        assertThat(exitCode).isEqualTo(1);
+        assertThat(outputStream.toString(StandardCharsets.UTF_8))
+                .contains("task.test-db/broken")
+                .contains("task test-db/003_seed (no task file; defined by task.* keys)")
+                .contains("target broken-db (no target file; defined by target.* keys)")
+                .contains("Validation failed with 3 errors.");
+    }
+
+    @Test
+    void shouldListAFileLessTaskOrTargetUnderItsSectionAndCountIds() throws IOException {
+        createValidProject(tempDir);
+        Path environmentsDir = tempDir.resolve("environments");
+        Files.createDirectories(environmentsDir);
+        Files.writeString(
+                environmentsDir.resolve("production.yaml"),
+                """
+                task:
+                  test-db/003_seed:
+                    name: Seed
+                target:
+                  broken-db:
+                    type: not-a-registered-plugin
+                """);
+        ValidateCommand command = new ValidateCommand(tempDir, pluginRegistry, "production", false);
+
+        command.execute();
+
+        String newline = System.lineSeparator();
+        assertThat(outputStream.toString(StandardCharsets.UTF_8))
+                .contains(
+                        "Checking targets (2)... FAIL"
+                                + newline
+                                + "  × target broken-db (no target file; defined by target.* keys):"
+                                + " Unknown plugin type 'not-a-registered-plugin'"
+                                + newline
+                                + "Checking tasks (2)... FAIL"
+                                + newline
+                                + "  × task test-db/003_seed (no task file; defined by task.*"
+                                + " keys): Missing required property 'target'"
+                                + newline)
+                .doesNotContain("Checking other configuration...");
+    }
+
+    @Test
+    void shouldCountAnUnparsableFileInItsSection() throws IOException {
+        createValidProject(tempDir);
+        Files.writeString(tempDir.resolve("targets/broken-db.yaml"), "type: [unclosed\n");
+        Files.writeString(tempDir.resolve("tasks/test-db/002_broken.yaml"), "name: [unclosed\n");
+        ValidateCommand command = new ValidateCommand(tempDir, pluginRegistry, null, false);
+
+        command.execute();
+
+        String newline = System.lineSeparator();
+        assertThat(outputStream.toString(StandardCharsets.UTF_8))
+                .contains("Checking targets (2)... FAIL" + newline + "  × targets/broken-db.yaml:")
+                .contains(
+                        "Checking tasks (2)... FAIL"
+                                + newline
+                                + "  × tasks/test-db/002_broken.yaml:");
+    }
+
     private void createValidProject(Path baseDir) throws IOException {
         String projectYaml =
                 """

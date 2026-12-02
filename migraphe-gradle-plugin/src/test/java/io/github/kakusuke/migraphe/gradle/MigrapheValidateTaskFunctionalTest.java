@@ -185,6 +185,51 @@ class MigrapheValidateTaskFunctionalTest {
     }
 
     @Test
+    void shouldResolveATaskValueFromTheVariablesDsl() throws IOException {
+        Files.writeString(
+                testProjectDir.resolve("migraphe.yaml"),
+                """
+                project:
+                  name: test-project
+                history:
+                  target: test-db
+                """);
+        Path targetsDir = testProjectDir.resolve("targets");
+        Files.createDirectories(targetsDir);
+        Files.writeString(targetsDir.resolve("test-db.yaml"), "type: noop\n");
+        Path tasksDir = testProjectDir.resolve("tasks/test-db");
+        Files.createDirectories(tasksDir);
+        Files.writeString(
+                tasksDir.resolve("001_create.yaml"),
+                """
+                name: Create ${schema}
+                target: test-db
+                up: CREATE SCHEMA ${schema};
+                down: DROP SCHEMA ${schema};
+                """);
+        Files.writeString(
+                testProjectDir.resolve("build.gradle.kts"),
+                """
+                plugins {
+                    id("io.github.kakusuke.migraphe")
+                }
+
+                migraphe {
+                    variables.set(mapOf("schema" to "app"))
+                }
+                """);
+
+        BuildResult result =
+                GradleRunner.create()
+                        .withProjectDir(testProjectDir.toFile())
+                        .withPluginClasspath()
+                        .withArguments("migrapheValidate")
+                        .build();
+
+        assertThat(result.getOutput()).contains("Validation successful");
+    }
+
+    @Test
     void shouldValidateWithScanRoot() throws IOException {
         // scan-root でタスクディレクトリをサブディレクトリに変更した場合も成功すること
         Files.writeString(

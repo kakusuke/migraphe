@@ -7,10 +7,8 @@ import io.github.kakusuke.migraphe.cli.resolver.LockSyncChecker;
 import io.github.kakusuke.migraphe.cli.resolver.PluginConfigParseResult;
 import io.github.kakusuke.migraphe.cli.resolver.PluginConfigPreParser;
 import io.github.kakusuke.migraphe.cli.util.AnsiColor;
-import io.github.kakusuke.migraphe.core.config.ConfigLoader;
 import io.github.kakusuke.migraphe.core.config.ConfigValidator;
 import io.github.kakusuke.migraphe.core.config.ConfigValidator.ValidationOutput;
-import io.github.kakusuke.migraphe.core.config.YamlFileScanner;
 import io.github.kakusuke.migraphe.core.plugin.PluginRegistry;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -133,8 +131,6 @@ public class ValidateCommand implements Command {
     }
 
     private void displayCheckResults(ValidationOutput result) {
-        YamlFileScanner scanner = new YamlFileScanner();
-        Path scanRoot = new ConfigLoader().resolveScanRoot(baseDir);
         List<String> errors = result.errors();
 
         // 1. Project configuration
@@ -148,8 +144,9 @@ public class ValidateCommand implements Command {
         }
 
         // 1b. Environment overlay (only when one was requested).
+        List<String> envErrors =
+                envName != null ? filterErrors(errors, "environments/") : List.of();
         if (envName != null) {
-            List<String> envErrors = filterErrors(errors, "environments/");
             printCheckResult(
                     "Checking environment overlay (" + envName + ")...",
                     envErrors.isEmpty(),
@@ -157,22 +154,18 @@ public class ValidateCommand implements Command {
         }
 
         // 2. Targets
-        int targetCount = scanner.scanTargetFiles(scanRoot).size();
-        List<String> targetErrors = filterErrors(errors, "targets/");
-        String targetLabel =
-                "Checking targets ("
-                        + targetCount
-                        + " file"
-                        + (targetCount == 1 ? "" : "s")
-                        + ")...";
-        printCheckResult(targetLabel, targetErrors.isEmpty(), targetErrors);
+        List<String> targetErrors = filterTargetErrors(errors);
+        printCheckResult(
+                "Checking targets (" + result.targetCount() + ")...",
+                targetErrors.isEmpty(),
+                targetErrors);
 
         // 3. Tasks
-        int taskCount = scanner.scanTaskFiles(scanRoot).size();
         List<String> taskFileErrors = filterTaskFileErrors(errors);
-        String taskLabel =
-                "Checking tasks (" + taskCount + " file" + (taskCount == 1 ? "" : "s") + ")...";
-        printCheckResult(taskLabel, taskFileErrors.isEmpty(), taskFileErrors);
+        printCheckResult(
+                "Checking tasks (" + result.taskCount() + ")...",
+                taskFileErrors.isEmpty(),
+                taskFileErrors);
 
         // 4. Dependencies
         List<String> depErrors = filterErrors(errors, "Dependency");
@@ -181,6 +174,21 @@ public class ValidateCommand implements Command {
         // 5. Graph structure
         List<String> cycleErrors = filterErrors(errors, "Circular");
         printCheckResult("Checking graph structure...", cycleErrors.isEmpty(), cycleErrors);
+
+        // 6. Whatever no check above claimed: an error not tied to a file, such as a task or
+        // target only configuration keys define, still has to be shown.
+        List<String> shown = new ArrayList<>();
+        shown.addAll(projectErrors);
+        shown.addAll(envErrors);
+        shown.addAll(targetErrors);
+        shown.addAll(taskFileErrors);
+        shown.addAll(depErrors);
+        shown.addAll(cycleErrors);
+        List<String> otherErrors = new ArrayList<>(errors);
+        otherErrors.removeAll(shown);
+        if (!otherErrors.isEmpty()) {
+            printCheckResult("Checking other configuration...", false, otherErrors);
+        }
     }
 
     private List<String> filterErrors(List<String> errors, String keyword) {
@@ -193,10 +201,21 @@ public class ValidateCommand implements Command {
         return filtered;
     }
 
+    private List<String> filterTargetErrors(List<String> errors) {
+        List<String> filtered = new ArrayList<>();
+        for (String error : errors) {
+            if (error.contains("targets/") || error.startsWith("target ")) {
+                filtered.add(error);
+            }
+        }
+        return filtered;
+    }
+
     private List<String> filterTaskFileErrors(List<String> errors) {
         List<String> filtered = new ArrayList<>();
         for (String error : errors) {
-            if (error.startsWith("tasks/") && !error.contains("Dependency")) {
+            if ((error.startsWith("tasks/") || error.startsWith("task "))
+                    && !error.contains("Dependency")) {
                 filtered.add(error);
             }
         }

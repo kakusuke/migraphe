@@ -3,9 +3,9 @@ package io.github.kakusuke.migraphe.core.config;
 import io.github.kakusuke.migraphe.api.graph.NodeId;
 import io.github.kakusuke.migraphe.api.spi.TaskDefinition;
 import io.github.kakusuke.migraphe.core.plugin.PluginRegistry;
+import io.smallrye.config.ConfigValue;
 import io.smallrye.config.SmallRyeConfig;
 import io.smallrye.config.SmallRyeConfigBuilder;
-import io.smallrye.config.source.yaml.YamlConfigSource;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -14,6 +14,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.eclipse.microprofile.config.spi.ConfigSource;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -44,8 +45,10 @@ public class ConfigValidator {
      * The outcome of a validation run.
      *
      * @param errors the accumulated error messages, empty when the configuration is valid
+     * @param targetCount the number of target ids checked
+     * @param taskCount the number of task ids checked
      */
-    public record ValidationOutput(List<String> errors) {
+    public record ValidationOutput(List<String> errors, int targetCount, int taskCount) {
         /**
          * Indicates whether validation passed.
          *
@@ -85,6 +88,22 @@ public class ConfigValidator {
      * @return the accumulated validation result
      */
     public ValidationOutput validate(Path baseDir, @Nullable String envName) {
+        return validate(baseDir, envName, Map.of());
+    }
+
+    /**
+     * Validates the configuration as {@link #validate(Path, String)} does, resolving values against
+     * externally-supplied variables as the load does.
+     *
+     * @param baseDir the project base directory
+     * @param envName the deployment-environment name whose overlay is applied, or {@code null} to
+     *     validate the base configuration only
+     * @param variables variables the load is given at the highest precedence (ordinal 600), such as
+     *     the Gradle extension's {@code variables}; empty for none
+     * @return the accumulated validation result
+     */
+    public ValidationOutput validate(
+            Path baseDir, @Nullable String envName, Map<String, String> variables) {
         List<String> errors = new ArrayList<>();
         YamlFileScanner scanner = new YamlFileScanner();
         TaskIdGenerator idGenerator = new TaskIdGenerator();
@@ -94,7 +113,7 @@ public class ConfigValidator {
         if (projectConfigFile == null) {
             errors.add("migraphe.yaml: Project configuration file not found");
             // Without migraphe.yaml no further validation is meaningful.
-            return new ValidationOutput(errors);
+            return new ValidationOutput(errors, 0, 0);
         }
 
         // Resolve the scan root: baseDir/scan-root if project.scan-root is set, otherwise baseDir.
@@ -109,38 +128,106 @@ public class ConfigValidator {
 
         // 2. Load and validate each targets/*.yaml individually.
         List<Path> targetFiles = scanner.scanTargetFiles(scanRoot);
+        List<Path> readableTargetFiles = new ArrayList<>();
+        Set<String> unreadableTargetIds = new HashSet<>();
         Set<String> validTargetIds = new HashSet<>();
         Map<String, String> targetTypes = new HashMap<>();
 
         for (Path targetFile : targetFiles) {
-            String targetId = targetFile.getFileName().toString().replaceAll("\\.yaml$", "");
-            String typeOverride = overlay.get("target." + targetId + ".type");
-            List<String> targetErrors = validateTargetFile(targetFile, targetId, typeOverride);
-            if (targetErrors.isEmpty()) {
+            String targetId = targetIdOf(targetFile);
+            List<String> readErrors = readYamlFile(targetFile, "targets/" + targetId + ".yaml");
+            if (readErrors.isEmpty()) {
+                readableTargetFiles.add(targetFile);
+            } else {
+                errors.addAll(readErrors);
+                unreadableTargetIds.add(targetId);
+            }
+        }
+
+        List<Path> taskFiles = scanner.scanTaskFiles(scanRoot);
+        Map<NodeId, Path> readableTaskFiles = new HashMap<>();
+        Set<NodeId> unreadableTaskIds = new HashSet<>();
+
+        for (Path taskFile : taskFiles) {
+            NodeId taskId = idGenerator.generateTaskId(scanRoot, taskFile);
+            List<String> readErrors = readYamlFile(taskFile, "tasks/" + taskId.value() + ".yaml");
+            if (readErrors.isEmpty()) {
+                readableTaskFiles.put(taskId, taskFile);
+            } else {
+                errors.addAll(readErrors);
+                unreadableTaskIds.add(taskId);
+            }
+        }
+
+        SmallRyeConfig resolved;
+        try {
+            resolved =
+                    ConfigLoader.buildConfig(
+                            new MultiFileYamlConfigSource(
+                                    projectConfigFile, readableTargetFiles, readableTaskFiles),
+                            overlay.isEmpty() ? null : new MapConfigSource(overlay, 500),
+                            variables);
+        } catch (RuntimeException e) {
+            errors.add(e.getMessage());
+            return new ValidationOutput(errors, 0, 0);
+        }
+
+        Set<String> targetIdsWithFile = new HashSet<>();
+        for (Path targetFile : readableTargetFiles) {
+            targetIdsWithFile.add(targetIdOf(targetFile));
+        }
+
+        Set<String> targetIds = ConfigLoader.extractTargetIds(resolved);
+        for (String targetId : targetIds) {
+            if (unreadableTargetIds.contains(targetId)) {
+                continue;
+            }
+            String targetSource = describeTarget(targetId, targetIdsWithFile);
+            ConfigValue typeValue;
+            try {
+                typeValue = resolved.getConfigValue("target." + targetId + ".type");
+            } catch (RuntimeException e) {
+                errors.add(targetSource + ": " + e.getMessage());
+                continue;
+            }
+            String type = typeValue.getValue();
+            if (type == null && typeValue.getRawValue() != null) {
+                errors.add(targetSource + ": Could not expand 'type': " + typeValue.getRawValue());
+                continue;
+            }
+            List<String> targetErrors = validateTargetType(targetSource, type);
+            if (targetErrors.isEmpty() && type != null) {
+                errors.addAll(validateTargetValues(resolved, targetId, type, targetSource));
                 validTargetIds.add(targetId);
                 // Capture the effective target type for later plugin-specific task validation.
-                String type = typeOverride != null ? typeOverride : getTargetType(targetFile);
-                if (type != null) {
-                    targetTypes.put(targetId, type);
-                }
+                targetTypes.put(targetId, type);
             } else {
                 errors.addAll(targetErrors);
             }
         }
 
-        // 3. Load and validate each tasks/**/*.yaml individually.
-        List<Path> taskFiles = scanner.scanTaskFiles(scanRoot);
+        // 3. Validate each task as resolved.
         Map<NodeId, TaskInfo> validTasks = new HashMap<>();
 
-        for (Path taskFile : taskFiles) {
-            NodeId taskId = idGenerator.generateTaskId(scanRoot, taskFile);
-            List<String> taskErrors =
-                    validateTaskFile(taskFile, taskId, validTargetIds, targetTypes);
+        Set<NodeId> taskIds = ConfigLoader.extractTaskIds(resolved, errors::add);
+
+        for (NodeId taskId : taskIds) {
+            if (unreadableTaskIds.contains(taskId)) {
+                continue;
+            }
+            String taskSource = describeTask(taskId, readableTaskFiles);
+            PrefixedConfigSource task;
+            try {
+                task =
+                        new PrefixedConfigSource(
+                                resolved, MultiFileYamlConfigSource.taskKeyPrefix(taskId));
+            } catch (RuntimeException e) {
+                errors.add(taskSource + ": " + e.getMessage());
+                continue;
+            }
+            List<String> taskErrors = validateTask(task, taskSource, validTargetIds, targetTypes);
             if (taskErrors.isEmpty()) {
-                TaskInfo taskInfo = extractTaskInfo(taskFile);
-                if (taskInfo != null) {
-                    validTasks.put(taskId, taskInfo);
-                }
+                validTasks.put(taskId, extractTaskInfo(task));
             } else {
                 errors.addAll(taskErrors);
             }
@@ -155,9 +242,8 @@ public class ConfigValidator {
                 NodeId depNodeId = NodeId.of(depId);
                 if (!validTasks.containsKey(depNodeId)) {
                     errors.add(
-                            "tasks/"
-                                    + taskId.value()
-                                    + ".yaml: Dependency '"
+                            describeTask(taskId, readableTaskFiles)
+                                    + ": Dependency '"
                                     + depId
                                     + "' not found");
                 }
@@ -168,7 +254,11 @@ public class ConfigValidator {
         List<String> cycleErrors = detectCycles(validTasks);
         errors.addAll(cycleErrors);
 
-        return new ValidationOutput(errors);
+        Set<String> checkedTargetIds = new HashSet<>(targetIds);
+        checkedTargetIds.addAll(unreadableTargetIds);
+        Set<NodeId> checkedTaskIds = new HashSet<>(taskIds);
+        checkedTaskIds.addAll(unreadableTaskIds);
+        return new ValidationOutput(errors, checkedTargetIds.size(), checkedTaskIds.size());
     }
 
     /** Internal holder for the fields of a task needed during validation. */
@@ -213,81 +303,99 @@ public class ConfigValidator {
         }
     }
 
-    /** Validates a single target file, honouring an overlay-supplied {@code type} when present. */
-    private List<String> validateTargetFile(
-            Path targetFile, String targetId, @Nullable String typeOverride) {
-        List<String> errors = new ArrayList<>();
-        String relativePath = "targets/" + targetId + ".yaml";
+    /** Derives a target's id from its file name ({@code db1.yaml} &rarr; {@code db1}). */
+    private static String targetIdOf(Path targetFile) {
+        return targetFile.getFileName().toString().replaceAll("\\.yaml$", "");
+    }
 
+    /** Reads a single YAML file, reporting it when it cannot be loaded or parsed. */
+    private List<String> readYamlFile(Path file, String relativePath) {
         try {
-            YamlConfigSource source = MultiFileYamlConfigSource.rawAwareYamlSource(targetFile);
-            Map<String, String> props = source.getProperties();
-
-            // The environment overlay wins over the target file, exactly as it does at run time.
-            String type = typeOverride != null ? typeOverride : props.get("type");
-
-            // 'type' is required.
-            if (type == null) {
-                errors.add(relativePath + ": Missing required property 'type'");
-            } else if (!pluginRegistry.hasPlugin(type)) {
-                // Ensure 'type' names a registered plugin.
-                errors.add(relativePath + ": Unknown plugin type '" + type + "'");
-            }
+            MultiFileYamlConfigSource.rawAwareYamlSource(file);
+            return List.of();
         } catch (IOException e) {
-            errors.add(relativePath + ": Failed to load - " + e.getMessage());
+            return List.of(relativePath + ": Failed to load - " + e.getMessage());
         } catch (Exception e) {
-            errors.add(relativePath + ": Invalid YAML - " + e.getMessage());
+            return List.of(relativePath + ": Invalid YAML - " + e.getMessage());
         }
-
-        return errors;
     }
 
-    /** Reads the {@code type} property from a target file, or {@code null} if it cannot be read. */
-    private @Nullable String getTargetType(Path targetFile) {
+    /**
+     * Names a target in an error: its file, or — for a target only {@code target.*} keys define,
+     * such as one an environment overlay adds — its id.
+     */
+    private static String describeTarget(String targetId, Set<String> targetIdsWithFile) {
+        return targetIdsWithFile.contains(targetId)
+                ? "targets/" + targetId + ".yaml"
+                : "target " + targetId + " (no target file; defined by target.* keys)";
+    }
+
+    /**
+     * Names a task in an error: its file, or — for a task only {@code task.*} keys define — its id,
+     * as the load does.
+     */
+    private static String describeTask(NodeId taskId, Map<NodeId, Path> taskFiles) {
+        return taskFiles.containsKey(taskId)
+                ? "tasks/" + taskId.value() + ".yaml"
+                : "task " + taskId.value() + " (no task file; defined by task.* keys)";
+    }
+
+    /** Validates a target's resolved {@code type}. */
+    private List<String> validateTargetType(String source, @Nullable String type) {
+        if (type == null || type.isEmpty()) {
+            return List.of(source + ": Missing required property 'type'");
+        }
+        if (!pluginRegistry.hasPlugin(type)) {
+            return List.of(source + ": Unknown plugin type '" + type + "'");
+        }
+        return List.of();
+    }
+
+    /** Maps a target's resolved keys onto its plugin's target definition, as the load does. */
+    private List<String> validateTargetValues(
+            SmallRyeConfig resolved, String targetId, String type, String source) {
         try {
-            YamlConfigSource source = MultiFileYamlConfigSource.rawAwareYamlSource(targetFile);
-            return source.getProperties().get("type");
-        } catch (Exception e) {
-            return null;
+            Class<?> targetDefClass =
+                    pluginRegistry.getRequiredPlugin(type).targetDefinitionClass();
+            new SmallRyeConfigBuilder()
+                    .withSources(new PrefixedConfigSource(resolved, "target." + targetId + "."))
+                    .withMapping(targetDefClass)
+                    .withValidateUnknown(false)
+                    .build()
+                    .getConfigMapping(targetDefClass);
+            return List.of();
+        } catch (RuntimeException e) {
+            return List.of(source + ": " + e.getMessage());
         }
     }
 
-    /** Validates a single task file. */
-    private List<String> validateTaskFile(
-            Path taskFile,
-            NodeId taskId,
+    /** Validates a single task's resolved keys. */
+    private List<String> validateTask(
+            ConfigSource task,
+            String source,
             Set<String> validTargetIds,
             Map<String, String> targetTypes) {
         List<String> errors = new ArrayList<>();
-        String relativePath = "tasks/" + taskId.value() + ".yaml";
+        Map<String, String> props = task.getProperties();
 
-        try {
-            YamlConfigSource source = MultiFileYamlConfigSource.rawAwareYamlSource(taskFile);
-            Map<String, String> props = source.getProperties();
+        // 'name' is required.
+        String name = props.get("name");
+        if (name == null || name.isEmpty()) {
+            errors.add(source + ": Missing required property 'name'");
+        }
 
-            // 'name' is required.
-            if (!props.containsKey("name") || props.get("name") == null) {
-                errors.add(relativePath + ": Missing required property 'name'");
+        // 'target' is required.
+        String target = props.get("target");
+        if (target == null || target.isEmpty()) {
+            errors.add(source + ": Missing required property 'target'");
+        } else if (!validTargetIds.contains(target)) {
+            errors.add(source + ": Target '" + target + "' not found");
+        } else {
+            // Run plugin-specific validation using the target's type.
+            String type = targetTypes.get(target);
+            if (type != null) {
+                errors.addAll(validateWithPlugin(task, type, source));
             }
-
-            // 'target' is required.
-            String target = props.get("target");
-            if (target == null) {
-                errors.add(relativePath + ": Missing required property 'target'");
-            } else if (!validTargetIds.contains(target)) {
-                errors.add(relativePath + ": Target '" + target + "' not found");
-            } else {
-                // Run plugin-specific validation using the target's type.
-                String type = targetTypes.get(target);
-                if (type != null) {
-                    List<String> pluginErrors = validateWithPlugin(taskFile, type, relativePath);
-                    errors.addAll(pluginErrors);
-                }
-            }
-        } catch (IOException e) {
-            errors.add(relativePath + ": Failed to load - " + e.getMessage());
-        } catch (Exception e) {
-            errors.add(relativePath + ": Invalid YAML - " + e.getMessage());
         }
 
         return errors;
@@ -296,7 +404,7 @@ public class ConfigValidator {
     /**
      * Runs plugin-specific validation by mapping the task file onto the plugin's task definition.
      */
-    private List<String> validateWithPlugin(Path taskFile, String type, String relativePath) {
+    private List<String> validateWithPlugin(ConfigSource task, String type, String source) {
         List<String> errors = new ArrayList<>();
 
         try {
@@ -308,10 +416,9 @@ public class ConfigValidator {
             Class<?> taskDefClass = plugin.taskDefinitionClass();
 
             // Attempt the SmallRye Config mapping.
-            YamlConfigSource source = MultiFileYamlConfigSource.rawAwareYamlSource(taskFile);
             SmallRyeConfig config =
                     new SmallRyeConfigBuilder()
-                            .withSources(source)
+                            .withSources(task)
                             .withMapping(taskDefClass)
                             .withValidateUnknown(false)
                             .build();
@@ -323,7 +430,7 @@ public class ConfigValidator {
                     && definition.down().isEmpty()
                     && definition.noWayBack().isEmpty()) {
                 errors.add(
-                        relativePath
+                        source
                                 + ": defines neither down: nor no_way_back:. Write the rollback, or"
                                 + " state why there is none so the decision is on record.");
             }
@@ -331,13 +438,13 @@ public class ConfigValidator {
         } catch (io.smallrye.config.ConfigValidationException e) {
             // Extract messages from the SmallRye validation error.
             for (String problem : extractValidationProblems(e)) {
-                errors.add(relativePath + ": " + problem);
+                errors.add(source + ": " + problem);
             }
         } catch (Exception e) {
             // Other errors (mapping failures, etc.).
             String message = e.getMessage();
             if (message != null && message.contains("required")) {
-                errors.add(relativePath + ": " + message);
+                errors.add(source + ": " + message);
             }
         }
 
@@ -362,27 +469,22 @@ public class ConfigValidator {
         return problems;
     }
 
-    /** Extracts a {@link TaskInfo} (target and dependencies) from a task file. */
-    private @Nullable TaskInfo extractTaskInfo(Path taskFile) {
-        try {
-            YamlConfigSource source = MultiFileYamlConfigSource.rawAwareYamlSource(taskFile);
-            Map<String, String> props = source.getProperties();
+    /** Extracts a {@link TaskInfo} (target and dependencies) from a task's resolved keys. */
+    private TaskInfo extractTaskInfo(ConfigSource task) {
+        Map<String, String> props = task.getProperties();
 
-            String target = props.getOrDefault("target", "");
-            List<String> dependencies = new ArrayList<>();
+        String target = props.getOrDefault("target", "");
+        List<String> dependencies = new ArrayList<>();
 
-            // Extract dependencies (list-indexed keys).
-            for (Map.Entry<String, String> entry : props.entrySet()) {
-                String key = entry.getKey();
-                if (key.startsWith("dependencies[") && key.endsWith("]")) {
-                    dependencies.add(entry.getValue());
-                }
+        // Extract dependencies (list-indexed keys).
+        for (Map.Entry<String, String> entry : props.entrySet()) {
+            String key = entry.getKey();
+            if (key.startsWith("dependencies[") && key.endsWith("]")) {
+                dependencies.add(entry.getValue());
             }
-
-            return new TaskInfo(target, dependencies);
-        } catch (Exception e) {
-            return null;
         }
+
+        return new TaskInfo(target, dependencies);
     }
 
     /** Detects circular task dependencies using depth-first search. */

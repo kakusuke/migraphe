@@ -352,6 +352,7 @@ class ConfigValidatorTest {
                 """
                 type: not-a-registered-plugin
                 jdbc_url: jdbc:postgresql://localhost:5432/test
+                username: test
                 """);
         Path environmentsDir = tempDir.resolve("environments");
         Files.createDirectories(environmentsDir);
@@ -367,7 +368,445 @@ class ConfigValidatorTest {
         ConfigValidator.ValidationOutput result = validator.validate(tempDir, "production");
 
         // Then: オーバーレイが勝つので妥当（ファイル単体の検証で終わっていない証拠）
-        assertThat(result.errors()).noneMatch(e -> e.contains("not-a-registered-plugin"));
+        assertThat(result.errors()).isEmpty();
+    }
+
+    @Test
+    void shouldResolveATargetTypeFromAVariable() throws IOException {
+        // Given: target の type が migraphe.yaml の変数で決まる
+        createValidProject(tempDir);
+        Files.writeString(
+                tempDir.resolve("migraphe.yaml"),
+                """
+                project:
+                  name: test-project
+                history:
+                  target: test-db
+                dbtype: postgresql
+                """);
+        Files.writeString(
+                tempDir.resolve("targets").resolve("test-db.yaml"),
+                """
+                type: ${dbtype}
+                jdbc_url: jdbc:postgresql://localhost:5432/test
+                username: test
+                password: test
+                """);
+
+        // When
+        ConfigValidator.ValidationOutput result = validator.validate(tempDir);
+
+        // Then
+        assertThat(result.errors()).isEmpty();
+    }
+
+    @Test
+    void shouldAcceptATaskWhoseTargetComesFromAnEnvironmentOverlay() throws IOException {
+        // Given: task ファイルに target がなく、オーバーレイが与える
+        createValidProject(tempDir);
+        Files.writeString(
+                tempDir.resolve("tasks").resolve("test-db").resolve("001_create_users.yaml"),
+                """
+                name: Create users table
+                up: CREATE TABLE users (id SERIAL PRIMARY KEY);
+                down: DROP TABLE users;
+                """);
+        Path environmentsDir = tempDir.resolve("environments");
+        Files.createDirectories(environmentsDir);
+        Files.writeString(
+                environmentsDir.resolve("production.yaml"),
+                """
+                task:
+                  test-db/001_create_users:
+                    target: test-db
+                """);
+
+        // When
+        ConfigValidator.ValidationOutput result = validator.validate(tempDir, "production");
+
+        // Then
+        assertThat(result.errors()).isEmpty();
+    }
+
+    @Test
+    void shouldReportAnUnresolvableVariableInATask() throws IOException {
+        // Given: task が未定義の変数を参照する
+        createValidProject(tempDir);
+        Files.writeString(
+                tempDir.resolve("tasks").resolve("test-db").resolve("001_create_users.yaml"),
+                """
+                name: Create users table
+                target: test-db
+                up: CREATE SCHEMA ${app.schema};
+                down: DROP SCHEMA ${app.schema};
+                """);
+
+        // When
+        ConfigValidator.ValidationOutput result = validator.validate(tempDir);
+
+        // Then
+        assertThat(result.errors())
+                .anyMatch(
+                        e ->
+                                e.startsWith("tasks/test-db/001_create_users.yaml: ")
+                                        && e.contains("app.schema"));
+    }
+
+    @Test
+    void shouldReportASelfReferencingVariableInATask() throws IOException {
+        // Given: task が自分自身を参照する変数を使う
+        createValidProject(tempDir);
+        Files.writeString(
+                tempDir.resolve("migraphe.yaml"),
+                """
+                project:
+                  name: test-project
+                history:
+                  target: test-db
+                loop: ${loop}
+                """);
+        Files.writeString(
+                tempDir.resolve("tasks").resolve("test-db").resolve("001_create_users.yaml"),
+                """
+                name: Create ${loop}
+                target: test-db
+                up: CREATE TABLE users (id SERIAL PRIMARY KEY);
+                down: DROP TABLE users;
+                """);
+
+        // When
+        ConfigValidator.ValidationOutput result = validator.validate(tempDir);
+
+        // Then
+        assertThat(result.errors())
+                .anyMatch(e -> e.startsWith("tasks/test-db/001_create_users.yaml: "));
+    }
+
+    @Test
+    void shouldReportAnUnresolvableVariableInATargetType() throws IOException {
+        // Given: target の type が未定義の変数を参照する
+        createValidProject(tempDir);
+        Files.writeString(
+                tempDir.resolve("targets").resolve("test-db.yaml"),
+                """
+                type: ${db.type}
+                jdbc_url: jdbc:postgresql://localhost:5432/test
+                """);
+
+        // When
+        ConfigValidator.ValidationOutput result = validator.validate(tempDir);
+
+        // Then
+        assertThat(result.errors())
+                .anyMatch(e -> e.startsWith("targets/test-db.yaml: ") && e.contains("db.type"))
+                .noneMatch(e -> e.contains("Missing required property 'type'"));
+    }
+
+    @Test
+    void shouldReportAnUnresolvableVariableInATargetValueOtherThanType() throws IOException {
+        // Given: target の type 以外の値が未定義の変数を参照する
+        createValidProject(tempDir);
+        Files.writeString(
+                tempDir.resolve("targets").resolve("test-db.yaml"),
+                """
+                type: postgresql
+                jdbc_url: jdbc:postgresql://${db.host}:5432/test
+                username: test
+                password: test
+                """);
+
+        // When
+        ConfigValidator.ValidationOutput result = validator.validate(tempDir);
+
+        // Then
+        assertThat(result.errors())
+                .anyMatch(e -> e.startsWith("targets/test-db.yaml: ") && e.contains("db.host"));
+    }
+
+    @Test
+    void shouldReportASelfReferencingVariableInATargetType() throws IOException {
+        // Given: target の type が自分自身を参照する変数を使う
+        createValidProject(tempDir);
+        Files.writeString(
+                tempDir.resolve("migraphe.yaml"),
+                """
+                project:
+                  name: test-project
+                history:
+                  target: test-db
+                loop: ${loop}
+                """);
+        Files.writeString(
+                tempDir.resolve("targets").resolve("test-db.yaml"),
+                """
+                type: ${loop}
+                jdbc_url: jdbc:postgresql://localhost:5432/test
+                """);
+
+        // When
+        ConfigValidator.ValidationOutput result = validator.validate(tempDir);
+
+        // Then
+        assertThat(result.errors()).anyMatch(e -> e.startsWith("targets/test-db.yaml: "));
+    }
+
+    @Test
+    void shouldValidateATaskDefinedOnlyByConfigurationKeys() throws IOException {
+        // Given: ファイルのない task をオーバーレイが定義し、ファイルの task がそれに依存する
+        createValidProject(tempDir);
+        Files.writeString(
+                tempDir.resolve("tasks").resolve("test-db").resolve("001_create_users.yaml"),
+                """
+                name: Create users table
+                target: test-db
+                dependencies:
+                  - test-db/seed
+                up: CREATE TABLE users (id SERIAL PRIMARY KEY);
+                down: DROP TABLE users;
+                """);
+        Path environmentsDir = tempDir.resolve("environments");
+        Files.createDirectories(environmentsDir);
+        Files.writeString(
+                environmentsDir.resolve("production.yaml"),
+                """
+                task:
+                  test-db/seed:
+                    name: Seed
+                    target: test-db
+                    up: SELECT 1;
+                    down: SELECT 1;
+                """);
+
+        // When
+        ConfigValidator.ValidationOutput result = validator.validate(tempDir, "production");
+
+        // Then: ファイルのない task も task として数えられ、依存が解決する
+        assertThat(result.errors()).isEmpty();
+    }
+
+    @Test
+    void shouldValidateATargetDefinedOnlyByConfigurationKeys() throws IOException {
+        // Given: ファイルのない target をオーバーレイが 2 つ定義し、片方の type が誤っている
+        createValidProject(tempDir);
+        Files.writeString(
+                tempDir.resolve("tasks").resolve("test-db").resolve("001_create_users.yaml"),
+                """
+                name: Create users table
+                target: replica-db
+                up: CREATE TABLE users (id SERIAL PRIMARY KEY);
+                down: DROP TABLE users;
+                """);
+        Path environmentsDir = tempDir.resolve("environments");
+        Files.createDirectories(environmentsDir);
+        Files.writeString(
+                environmentsDir.resolve("production.yaml"),
+                """
+                target:
+                  replica-db:
+                    type: postgresql
+                    jdbc_url: jdbc:postgresql://localhost:5432/replica
+                    username: test
+                    password: test
+                  broken-db:
+                    type: not-a-registered-plugin
+                """);
+
+        // When
+        ConfigValidator.ValidationOutput result = validator.validate(tempDir, "production");
+
+        // Then: ファイルのない target も target として数えられ、type も検査される
+        assertThat(result.errors())
+                .noneMatch(e -> e.contains("replica-db"))
+                .anyMatch(e -> e.contains("Unknown plugin type 'not-a-registered-plugin'"));
+    }
+
+    @Test
+    void shouldNameAFileLessTaskOrTargetByItsIdRatherThanAFile() throws IOException {
+        // Given: オーバーレイが、ファイルのない task（target なし）と target（type 誤り）を定義する
+        createValidProject(tempDir);
+        Path environmentsDir = tempDir.resolve("environments");
+        Files.createDirectories(environmentsDir);
+        Files.writeString(
+                environmentsDir.resolve("production.yaml"),
+                """
+                task:
+                  test-db/003_seed_userz:
+                    name: Seed users
+                target:
+                  broken-db:
+                    type: not-a-registered-plugin
+                """);
+
+        // When
+        ConfigValidator.ValidationOutput result = validator.validate(tempDir, "production");
+
+        // Then
+        assertThat(result.errors())
+                .noneMatch(e -> e.contains("tasks/test-db/003_seed_userz.yaml"))
+                .noneMatch(e -> e.contains("targets/broken-db.yaml"))
+                .anyMatch(
+                        e ->
+                                e.startsWith(
+                                                "task test-db/003_seed_userz (no task file;"
+                                                        + " defined by task.* keys): ")
+                                        && e.contains("'target'"))
+                .anyMatch(
+                        e ->
+                                e.startsWith(
+                                        "target broken-db (no target file; defined by"
+                                                + " target.* keys): "));
+    }
+
+    @Test
+    void shouldReportATaskKeyThatNamesNoField() throws IOException {
+        // Given: オーバーレイの task がマップではなくスカラー
+        createValidProject(tempDir);
+        Path environmentsDir = tempDir.resolve("environments");
+        Files.createDirectories(environmentsDir);
+        Files.writeString(
+                environmentsDir.resolve("production.yaml"),
+                """
+                task:
+                  test-db/seed: Seed
+                """);
+
+        // When
+        ConfigValidator.ValidationOutput result = validator.validate(tempDir, "production");
+
+        // Then
+        assertThat(result.errors()).anyMatch(e -> e.contains("task.test-db/seed"));
+    }
+
+    @Test
+    void shouldReportADottedTaskKeyThatNamesNoField() throws IOException {
+        createValidProject(tempDir);
+        Path environmentsDir = tempDir.resolve("environments");
+        Files.createDirectories(environmentsDir);
+        Files.writeString(
+                environmentsDir.resolve("production.yaml"),
+                """
+                task:
+                  test-db/v1.0: Seed
+                """);
+
+        ConfigValidator.ValidationOutput result = validator.validate(tempDir, "production");
+
+        assertThat(result.errors())
+                .containsExactly(
+                        "A task key must name a field of the task, such as"
+                                + " task.\"test-db/v1.0\".name: task.\"test-db/v1.0\"");
+    }
+
+    @Test
+    void shouldReportAnUnparsableFileOnceEvenWhenTheOverlayAlsoSetsItsKeys() throws IOException {
+        // Given: 構文の壊れた task ファイルと target ファイルがあり、オーバーレイがそれぞれのキーも設定する
+        createValidProject(tempDir);
+        Files.writeString(
+                tempDir.resolve("tasks").resolve("test-db").resolve("002_broken.yaml"),
+                "name: [unclosed\n");
+        Files.writeString(
+                tempDir.resolve("targets").resolve("broken-db.yaml"), "type: [unclosed\n");
+        Path environmentsDir = tempDir.resolve("environments");
+        Files.createDirectories(environmentsDir);
+        Files.writeString(
+                environmentsDir.resolve("production.yaml"),
+                """
+                task:
+                  test-db/002_broken:
+                    name: Fixed name
+                target:
+                  broken-db:
+                    username: test
+                """);
+
+        // When
+        ConfigValidator.ValidationOutput result = validator.validate(tempDir, "production");
+
+        // Then: 構文エラーだけが、それぞれのファイルに対して報告される
+        assertThat(result.errors())
+                .anyMatch(e -> e.startsWith("tasks/test-db/002_broken.yaml: Invalid YAML"))
+                .anyMatch(e -> e.startsWith("targets/broken-db.yaml: Invalid YAML"))
+                .noneMatch(e -> e.contains("no task file"))
+                .noneMatch(e -> e.contains("no target file"));
+    }
+
+    @Test
+    void shouldKeepCheckingOtherTasksPastATaskKeyThatNamesNoField() throws IOException {
+        // Given: オーバーレイの task キーが壊れており、別の task ファイルには target がない
+        createValidProject(tempDir);
+        Files.writeString(
+                tempDir.resolve("tasks").resolve("test-db").resolve("001_create_users.yaml"),
+                """
+                name: Create users table
+                up: CREATE TABLE users (id SERIAL PRIMARY KEY);
+                down: DROP TABLE users;
+                """);
+        Path environmentsDir = tempDir.resolve("environments");
+        Files.createDirectories(environmentsDir);
+        Files.writeString(
+                environmentsDir.resolve("production.yaml"),
+                """
+                task:
+                  test-db/seed: Seed
+                """);
+
+        // When
+        ConfigValidator.ValidationOutput result = validator.validate(tempDir, "production");
+
+        // Then: 壊れたキーと、もう一方の task の問題が両方報告される
+        assertThat(result.errors())
+                .anyMatch(e -> e.contains("task.test-db/seed"))
+                .anyMatch(
+                        e ->
+                                e.equals(
+                                        "tasks/test-db/001_create_users.yaml: Missing required"
+                                                + " property 'target'"));
+    }
+
+    @Test
+    void shouldReportAProjectValueFromAnEnvironmentOverlayThatDoesNotBind() throws IOException {
+        // Given: オーバーレイが project レベルの値を型の合わない値で上書きする
+        createValidProject(tempDir);
+        Path environmentsDir = tempDir.resolve("environments");
+        Files.createDirectories(environmentsDir);
+        Files.writeString(
+                environmentsDir.resolve("production.yaml"),
+                """
+                execution:
+                  max-parallelism: abc
+                """);
+
+        // When
+        ConfigValidator.ValidationOutput result = validator.validate(tempDir, "production");
+
+        // Then
+        assertThat(result.errors()).anyMatch(e -> e.contains("execution.max-parallelism"));
+    }
+
+    @Test
+    void shouldReportAnEmptyRequiredValueAsMissing() throws IOException {
+        createValidProject(tempDir);
+        Files.writeString(
+                tempDir.resolve("targets/blank-db.yaml"),
+                """
+                type: ""
+                """);
+        Files.writeString(
+                tempDir.resolve("tasks/test-db/002_blank.yaml"),
+                """
+                name: ""
+                target: ""
+                up: SELECT 1;
+                down: SELECT 1;
+                """);
+
+        ConfigValidator.ValidationOutput result = validator.validate(tempDir);
+
+        assertThat(result.errors())
+                .containsExactlyInAnyOrder(
+                        "targets/blank-db.yaml: Missing required property 'type'",
+                        "tasks/test-db/002_blank.yaml: Missing required property 'name'",
+                        "tasks/test-db/002_blank.yaml: Missing required property 'target'");
     }
 
     private void createValidProject(Path baseDir) throws IOException {
