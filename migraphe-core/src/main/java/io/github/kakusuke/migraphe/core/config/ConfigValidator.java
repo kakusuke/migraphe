@@ -145,7 +145,13 @@ public class ConfigValidator {
                         Map.of());
 
         for (String targetId : ConfigLoader.extractTargetIds(resolved)) {
-            ConfigValue typeValue = resolved.getConfigValue("target." + targetId + ".type");
+            ConfigValue typeValue;
+            try {
+                typeValue = resolved.getConfigValue("target." + targetId + ".type");
+            } catch (RuntimeException e) {
+                errors.add("targets/" + targetId + ".yaml: " + e.getMessage());
+                continue;
+            }
             String type = typeValue.getValue();
             if (type == null && typeValue.getRawValue() != null) {
                 errors.add(

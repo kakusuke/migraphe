@@ -500,6 +500,33 @@ class ConfigValidatorTest {
     }
 
     @Test
+    void shouldReportASelfReferencingVariableInATargetType() throws IOException {
+        // Given: target の type が自分自身を参照する変数を使う
+        createValidProject(tempDir);
+        Files.writeString(
+                tempDir.resolve("migraphe.yaml"),
+                """
+                project:
+                  name: test-project
+                history:
+                  target: test-db
+                loop: ${loop}
+                """);
+        Files.writeString(
+                tempDir.resolve("targets").resolve("test-db.yaml"),
+                """
+                type: ${loop}
+                jdbc_url: jdbc:postgresql://localhost:5432/test
+                """);
+
+        // When
+        ConfigValidator.ValidationOutput result = validator.validate(tempDir);
+
+        // Then
+        assertThat(result.errors()).anyMatch(e -> e.startsWith("targets/test-db.yaml: "));
+    }
+
+    @Test
     void shouldValidateATaskDefinedOnlyByConfigurationKeys() throws IOException {
         // Given: ファイルのない task をオーバーレイが定義し、ファイルの task がそれに依存する
         createValidProject(tempDir);
