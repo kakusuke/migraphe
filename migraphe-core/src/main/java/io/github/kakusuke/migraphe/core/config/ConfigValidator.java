@@ -144,8 +144,7 @@ public class ConfigValidator {
                         overlay.isEmpty() ? null : new MapConfigSource(overlay, 500),
                         Map.of());
 
-        for (Path targetFile : readableTargetFiles) {
-            String targetId = targetIdOf(targetFile);
+        for (String targetId : ConfigLoader.extractTargetIds(resolved)) {
             ConfigValue typeValue = resolved.getConfigValue("target." + targetId + ".type");
             String type = typeValue.getValue();
             if (type == null && typeValue.getRawValue() != null) {

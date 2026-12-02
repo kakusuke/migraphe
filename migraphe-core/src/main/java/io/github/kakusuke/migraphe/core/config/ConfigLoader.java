@@ -380,7 +380,7 @@ public class ConfigLoader {
      * @param config the merged config to inspect
      * @return the distinct target ids found
      */
-    private Set<String> extractTargetIds(SmallRyeConfig config) {
+    static Set<String> extractTargetIds(SmallRyeConfig config) {
         Set<String> targetIds = new HashSet<>();
 
         StreamSupport.stream(config.getPropertyNames().spliterator(), false)

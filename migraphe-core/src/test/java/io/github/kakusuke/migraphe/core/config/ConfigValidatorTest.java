@@ -534,6 +534,40 @@ class ConfigValidatorTest {
     }
 
     @Test
+    void shouldValidateATargetDefinedOnlyByConfigurationKeys() throws IOException {
+        // Given: ファイルのない target をオーバーレイが 2 つ定義し、片方の type が誤っている
+        createValidProject(tempDir);
+        Files.writeString(
+                tempDir.resolve("tasks").resolve("test-db").resolve("001_create_users.yaml"),
+                """
+                name: Create users table
+                target: replica-db
+                up: CREATE TABLE users (id SERIAL PRIMARY KEY);
+                down: DROP TABLE users;
+                """);
+        Path environmentsDir = tempDir.resolve("environments");
+        Files.createDirectories(environmentsDir);
+        Files.writeString(
+                environmentsDir.resolve("production.yaml"),
+                """
+                target:
+                  replica-db:
+                    type: postgresql
+                    jdbc_url: jdbc:postgresql://localhost:5432/replica
+                  broken-db:
+                    type: not-a-registered-plugin
+                """);
+
+        // When
+        ConfigValidator.ValidationOutput result = validator.validate(tempDir, "production");
+
+        // Then: ファイルのない target も target として数えられ、type も検査される
+        assertThat(result.errors())
+                .noneMatch(e -> e.contains("replica-db"))
+                .anyMatch(e -> e.contains("Unknown plugin type 'not-a-registered-plugin'"));
+    }
+
+    @Test
     void shouldReportATaskKeyThatNamesNoField() throws IOException {
         // Given: オーバーレイの task がマップではなくスカラー
         createValidProject(tempDir);
