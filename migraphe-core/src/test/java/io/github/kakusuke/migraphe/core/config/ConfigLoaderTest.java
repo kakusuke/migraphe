@@ -1238,6 +1238,46 @@ class ConfigLoaderTest {
     }
 
     @Test
+    void shouldNameTheTargetSourceWhenItCannotBeLoaded(@TempDir Path tempDir) throws IOException {
+        Files.writeString(
+                tempDir.resolve("migraphe.yaml"),
+                """
+                project:
+                  name: test
+                history:
+                  target: db1
+                """);
+        Path targetsDir = tempDir.resolve("targets");
+        Files.createDirectories(targetsDir);
+        Path db1File = targetsDir.resolve("db1.yaml");
+        Files.writeString(db1File, "type: no-such-plugin\n");
+        Path environmentsDir = tempDir.resolve("environments");
+        Files.createDirectories(environmentsDir);
+        Files.writeString(
+                environmentsDir.resolve("dev.yaml"),
+                """
+                target:
+                  db1:
+                    type: noop
+                  db2:
+                    type: no-such-plugin
+                """);
+        PluginRegistry pluginRegistry = new PluginRegistry();
+        pluginRegistry.loadFromClasspath();
+        ConfigLoader loader = new ConfigLoader();
+        SmallRyeConfig baseConfig = loader.loadConfig(tempDir, null);
+        SmallRyeConfig devConfig = loader.loadConfig(tempDir, "dev");
+
+        assertThatThrownBy(() -> loader.loadTargetDefinitions(tempDir, baseConfig, pluginRegistry))
+                .isInstanceOf(ConfigurationException.class)
+                .hasMessageContaining("target file " + db1File)
+                .hasMessageContaining("no-such-plugin");
+        assertThatThrownBy(() -> loader.loadTargetDefinitions(tempDir, devConfig, pluginRegistry))
+                .isInstanceOf(ConfigurationException.class)
+                .hasMessageContaining("target db2 (no target file; defined by target.* keys)");
+    }
+
+    @Test
     void shouldNameTheTargetFileWhenItsYamlIsMalformed(@TempDir Path tempDir) throws IOException {
         createProjectStructure(tempDir);
         Path targetFile = tempDir.resolve("targets/db1.yaml");

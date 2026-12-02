@@ -171,7 +171,7 @@ public record ExecutionContext(
 
         // 2. Load target definitions and create all Targets via TargetFactory.
         Map<String, TargetDefinition> targetDefinitions =
-                configLoader.loadTargetDefinitions(config, pluginRegistry);
+                configLoader.loadTargetDefinitions(baseDir, config, pluginRegistry);
         TargetFactory targetFactory = new TargetFactory(pluginRegistry);
         Map<String, Target> targets = targetFactory.createTargets(targetDefinitions);
 

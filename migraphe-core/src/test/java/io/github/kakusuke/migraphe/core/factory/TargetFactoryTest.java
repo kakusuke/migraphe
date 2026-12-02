@@ -10,18 +10,21 @@ import io.github.kakusuke.migraphe.core.plugin.PluginRegistry;
 import io.github.kakusuke.migraphe.postgresql.PostgreSQLTarget;
 import io.smallrye.config.SmallRyeConfig;
 import io.smallrye.config.SmallRyeConfigBuilder;
+import java.nio.file.Path;
 import java.util.Map;
 import java.util.Objects;
 import org.eclipse.microprofile.config.spi.ConfigSource;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class TargetFactoryTest {
 
     private PluginRegistry pluginRegistry;
     private TargetFactory factory;
     private ConfigLoader configLoader;
+    @TempDir Path baseDir;
 
     @BeforeEach
     void setUp() {
@@ -52,7 +55,7 @@ class TargetFactoryTest {
 
         // When: TargetDefinition を読み込んで Target を生成
         Map<String, TargetDefinition> definitions =
-                configLoader.loadTargetDefinitions(config, pluginRegistry);
+                configLoader.loadTargetDefinitions(baseDir, config, pluginRegistry);
         TargetDefinition definition = Objects.requireNonNull(definitions.get("db1"));
         Target target = factory.createTarget("db1", definition);
 
@@ -95,7 +98,7 @@ class TargetFactoryTest {
 
         // When: TargetDefinition を読み込んで Target を生成
         Map<String, TargetDefinition> definitions =
-                configLoader.loadTargetDefinitions(config, pluginRegistry);
+                configLoader.loadTargetDefinitions(baseDir, config, pluginRegistry);
         Map<String, Target> targets = factory.createTargets(definitions);
 
         // Then: 両方のターゲットが生成される

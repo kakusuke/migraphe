@@ -322,13 +322,20 @@ public class ConfigLoader {
      * target's {@code type} identifies the plugin, and the target's properties are mapped onto that
      * plugin's target-definition type.
      *
+     * @param baseDir the project base directory, whose target files name a target in an error
      * @param mainConfig the merged main config containing the {@code target.*} entries
      * @param pluginRegistry the registry used to resolve plugins by type
      * @return a map from target id to its loaded {@link TargetDefinition}
      * @throws ConfigurationException if a target's type is missing or unknown
      */
     public Map<String, TargetDefinition> loadTargetDefinitions(
-            SmallRyeConfig mainConfig, PluginRegistry pluginRegistry) {
+            Path baseDir, SmallRyeConfig mainConfig, PluginRegistry pluginRegistry) {
+
+        Map<String, Path> targetFiles = new HashMap<>();
+        for (Path targetFile : new YamlFileScanner().scanTargetFiles(resolveScanRoot(baseDir))) {
+            targetFiles.put(
+                    targetFile.getFileName().toString().replaceAll("\\.yaml$", ""), targetFile);
+        }
 
         Map<String, TargetDefinition> targetDefinitions = new LinkedHashMap<>();
 
@@ -336,7 +343,17 @@ public class ConfigLoader {
         Set<String> targetIds = extractTargetIds(mainConfig);
 
         for (String targetId : targetIds) {
-            TargetDefinition targetDef = loadTargetDefinition(targetId, mainConfig, pluginRegistry);
+            TargetDefinition targetDef;
+            try {
+                targetDef = loadTargetDefinition(targetId, mainConfig, pluginRegistry);
+            } catch (RuntimeException e) {
+                throw new ConfigurationException(
+                        "Failed to load "
+                                + describeTargetSource(targetId, targetFiles.get(targetId))
+                                + ": "
+                                + e.getMessage(),
+                        e);
+            }
             targetDefinitions.put(targetId, targetDef);
         }
 
@@ -576,6 +593,16 @@ public class ConfigLoader {
         } catch (RuntimeException e) {
             throw new ConfigurationException("Failed to load " + source + ": " + e.getMessage(), e);
         }
+    }
+
+    /**
+     * Where a target comes from, as an error message names it: its file, or — for a target only
+     * {@code target.*} keys define, such as one an environment overlay adds — its id.
+     */
+    private static String describeTargetSource(String targetId, @Nullable Path targetFile) {
+        return targetFile != null
+                ? "target file " + targetFile
+                : "target " + targetId + " (no target file; defined by target.* keys)";
     }
 
     /**
