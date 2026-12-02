@@ -768,6 +768,42 @@ class ConfigValidatorTest {
     }
 
     @Test
+    void shouldTreatATaskWithAnInvalidEnabledAsDeclaringIt() throws IOException {
+        createValidProject(tempDir);
+        Path tasksDir = tempDir.resolve("tasks").resolve("test-db");
+        Files.writeString(
+                tasksDir.resolve("seed.yaml"),
+                """
+                name: Seed
+                target: test-db
+                enabled: true
+                up: SELECT 1;
+                down: SELECT 1;
+                """);
+        Files.writeString(
+                tasksDir.resolve("more_seed.yaml"),
+                """
+                name: More seed
+                target: test-db
+                enabled: ture
+                dependencies:
+                  - test-db/seed
+                up: SELECT 1;
+                down: SELECT 1;
+                """);
+
+        ConfigValidator.ValidationOutput result = validator.validate(tempDir);
+
+        assertThat(result.errors())
+                .singleElement()
+                .satisfies(
+                        e ->
+                                assertThat(e)
+                                        .startsWith("tasks/test-db/more_seed.yaml: ")
+                                        .contains("ture"));
+    }
+
+    @Test
     void shouldReportATaskWithoutEnabledThatDependsOnOneWithIt() throws IOException {
         // Given: enabled: を宣言しないタスクが、宣言するタスク（値は true）に依存する
         createValidProject(tempDir);
