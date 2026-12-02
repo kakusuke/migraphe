@@ -16,6 +16,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Predicate;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -38,7 +39,7 @@ public class ValidateCommand implements Command {
      * @param baseDir the project base directory containing {@code migraphe.yaml}
      * @param pluginRegistry the registry of loaded plugins used to validate plugin-typed entries
      * @param envName the deployment-environment name whose {@code environments/<envName>.yaml}
-     *     overlay is applied, or {@code null} to validate the base configuration only
+     *     overlay is applied, or {@code null} to validate the base configuration and every overlay
      */
     public ValidateCommand(Path baseDir, PluginRegistry pluginRegistry, @Nullable String envName) {
         this(baseDir, pluginRegistry, envName, AnsiColor.isColorEnabled());
@@ -50,7 +51,7 @@ public class ValidateCommand implements Command {
      * @param baseDir the project base directory containing {@code migraphe.yaml}
      * @param pluginRegistry the registry of loaded plugins used to validate plugin-typed entries
      * @param envName the deployment-environment name whose {@code environments/<envName>.yaml}
-     *     overlay is applied, or {@code null} to validate the base configuration only
+     *     overlay is applied, or {@code null} to validate the base configuration and every overlay
      * @param colorEnabled {@code true} to colorize console output
      */
     public ValidateCommand(
@@ -155,14 +156,22 @@ public class ValidateCommand implements Command {
         }
 
         // 2. Targets
-        List<String> targetErrors = filterTargetErrors(errors);
+        List<String> targetErrors =
+                filterByMessage(
+                        result,
+                        message -> message.contains("targets/") || message.startsWith("target "));
         printCheckResult(
                 "Checking targets (" + result.targetCount() + ")...",
                 targetErrors.isEmpty(),
                 targetErrors);
 
         // 3. Tasks
-        List<String> taskFileErrors = filterTaskFileErrors(errors);
+        List<String> taskFileErrors =
+                filterByMessage(
+                        result,
+                        message ->
+                                (message.startsWith("tasks/") || message.startsWith("task "))
+                                        && !message.contains("Dependency"));
         printCheckResult(
                 "Checking tasks (" + result.taskCount() + ")...",
                 taskFileErrors.isEmpty(),
@@ -202,34 +211,19 @@ public class ValidateCommand implements Command {
         return filtered;
     }
 
-    private List<String> filterTargetErrors(List<String> errors) {
-        List<String> filtered = new ArrayList<>();
-        for (String error : errors) {
-            if (error.contains("targets/")
-                    || withoutConfigurationPrefix(error).startsWith("target ")) {
-                filtered.add(error);
-            }
-        }
-        return filtered;
-    }
-
-    private List<String> filterTaskFileErrors(List<String> errors) {
-        List<String> filtered = new ArrayList<>();
-        for (String error : errors) {
-            String message = withoutConfigurationPrefix(error);
-            if ((message.startsWith("tasks/") || message.startsWith("task "))
-                    && !error.contains("Dependency")) {
-                filtered.add(error);
-            }
-        }
-        return filtered;
-    }
-
     /**
-     * Strips the {@code [base, env: dev] } prefix an error carries when every overlay is checked.
+     * The errors, as shown, whose text — without the configurations it occurs under — {@code
+     * belongs} accepts.
      */
-    private static String withoutConfigurationPrefix(String error) {
-        return error.startsWith("[") ? error.substring(error.indexOf("] ") + 2) : error;
+    private static List<String> filterByMessage(
+            ValidationOutput result, Predicate<String> belongs) {
+        List<String> filtered = new ArrayList<>();
+        for (int i = 0; i < result.problems().size(); i++) {
+            if (belongs.test(result.problems().get(i).message())) {
+                filtered.add(result.errors().get(i));
+            }
+        }
+        return filtered;
     }
 
     private void printCheckResult(String label, boolean success, List<String> errors) {
