@@ -40,7 +40,9 @@ public abstract class MigrapheValidateTask extends AbstractMigrapheTask {
             ConfigValidator validator = new ConfigValidator(registry);
             ValidationOutput result =
                     validator.validate(
-                            getBaseDir().get().getAsFile().toPath(), getEnv().getOrNull());
+                            getBaseDir().get().getAsFile().toPath(),
+                            getEnv().getOrNull(),
+                            getVariables().get());
 
             for (String error : result.errors()) {
                 getLogger().error("  × {}", error);

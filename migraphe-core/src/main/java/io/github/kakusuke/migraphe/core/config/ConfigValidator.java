@@ -86,6 +86,22 @@ public class ConfigValidator {
      * @return the accumulated validation result
      */
     public ValidationOutput validate(Path baseDir, @Nullable String envName) {
+        return validate(baseDir, envName, Map.of());
+    }
+
+    /**
+     * Validates the configuration as {@link #validate(Path, String)} does, resolving values against
+     * externally-supplied variables as the load does.
+     *
+     * @param baseDir the project base directory
+     * @param envName the deployment-environment name whose overlay is applied, or {@code null} to
+     *     validate the base configuration only
+     * @param variables variables the load is given at the highest precedence (ordinal 600), such as
+     *     the Gradle extension's {@code variables}; empty for none
+     * @return the accumulated validation result
+     */
+    public ValidationOutput validate(
+            Path baseDir, @Nullable String envName, Map<String, String> variables) {
         List<String> errors = new ArrayList<>();
         YamlFileScanner scanner = new YamlFileScanner();
         TaskIdGenerator idGenerator = new TaskIdGenerator();
@@ -142,7 +158,7 @@ public class ConfigValidator {
                         new MultiFileYamlConfigSource(
                                 projectConfigFile, readableTargetFiles, readableTaskFiles),
                         overlay.isEmpty() ? null : new MapConfigSource(overlay, 500),
-                        Map.of());
+                        variables);
 
         for (String targetId : ConfigLoader.extractTargetIds(resolved)) {
             ConfigValue typeValue;
