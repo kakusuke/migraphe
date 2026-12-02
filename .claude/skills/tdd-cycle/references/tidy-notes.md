@@ -241,7 +241,7 @@ a smell, check how its siblings do it — the "smell" is usually the file's esta
   that direction, or dropping the exclusion so a partial set runs, re-creates the corruption where
   `down --all` removed a node's dependencies and left the node itself recorded as applied
 - **`undeclaredIrreversibleNodes` is deliberately not checked at load.** `ExecutionContext.load` runs
-  for every command and throws only on a cycle, and a project in this state must still be able to
+  for every command, and of the graph's shape only a cycle stops it; a project in this state must still be able to
   report its status — the same reason a dangling dependency taking `status` down was a defect. What
   stops is a run that would *apply* something. Moving the check into the load reintroduces that
 - **After `up` refuses an undeclared irreversible task, "the author forgot the rollback" is a
@@ -270,8 +270,8 @@ a smell, check how its siblings do it — the "smell" is usually the file's esta
   can be built from that graph. An unresolved dependency is incompleteness — the description points
   outside itself, which is exactly what deleting a task file leaves, and the node it names is often
   sitting in the history as applied. Throwing on it took `status` and `down` down with it, so the
-  project could not even be diagnosed. Keep the split: `load` throws only on cycles
-  (`hasCycle()`), `unresolvedDependencies()` reports the rest, and the commands that would *apply*
+  project could not even be diagnosed. Keep the split: of the graph's shape, `load` throws only
+  on a cycle (`hasCycle()`), `unresolvedDependencies()` reports the rest, and the commands that would *apply*
   something refuse
 - **`createNode` exists in three near-identical copies** — `JdbcMigrationNodeProvider`,
   `PostgreSQLMigrationNodeProvider`, `MySQLMigrationNodeProvider` — differing only in the environment

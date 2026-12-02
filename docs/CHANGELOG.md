@@ -2,15 +2,17 @@
 
 Claude session records. Newest entries first. This is the only place session records live — [CLAUDE.md](../CLAUDE.md) holds norms, not history.
 
-### 2026-11-13 (Session 87)
+### 2026-12-02 (Session 87)
 
-**`enabled:`（決定 38）を実装した。dev/test でだけ seed を入れるという、このシリーズの元の目的。** #98 に積む PR。
+**PR #98 のマージ後に PR #99（`enabled:`）のコンフリクトを解消し、コードレビューの指摘を直した。方針の分かれる点はユーザーに 1 つずつ確認して決めた。**
 
-- **disabled な task は D に入らない**。`enabled:` が false に解決された task はロード時に落とす。適用済みなら orphan になる。値は `true`/`false`（大文字小文字は問わない）だけを受け付ける。SmallRye の boolean 変換は未知の文字列を黙って false にするので使わない（打ち間違いで task が消え、適用済みのものが rollback 対象になるため）。
-- **2 つのルール**。どちらも「未解決の依存」と同じ層に置いた（ロードは通り、`status` は動き、`validate` は報告し、`up` は何も適用する前に拒否する）。runtime: 有効な task が disabled な task に依存する（「not defined」ではなく「disabled」と報告する）。static: `enabled:` を宣言しない task が、宣言する task に値によらず依存する。グラフに `declareDisabled` / `declareConditional` で記録するので、`UpService(graph, history)` のシグネチャは変えていない。
-- **`validate`**: 上の 2 ルールと、値の不正を報告する。disabled な task の項目は、それを無効にする構成では検査しない（ロードと同じ）。`--env` なしなら base と `environments/` のすべての overlay で検査し、同じエラーは 1 行にまとめて `[base, env: dev] …` と構成を前置きする。`--env` ありならその overlay だけ（ユーザーと決めた）。CLI の振り分けが前置き付きのエラーを落としていたのを直した。
-- **確認**: #98 の内容を CLI と Gradle の両方で実際に動かして確認した（overlay での上書き、ファイルのない task の追加と `up`、`${dbtype}` の解決、overlay の target 補完）。Gradle デーモンが H2 のファイルロックを持ち続ける件は環境の問題で、本変更とは無関係。
-- Tests: TDD サイクルはすべて cycle-verifier で closed。not-closed は 3 回あり、いずれも「テストのない分岐」の指摘だった。テストを足し、ミューテーションでその分岐が効いていることを確かめてから閉じた。
+- **マージ**: #98 の修正（Gradle の `variables`、ファイルのない task を id で示す、CLI の振り分け）と #99 の全構成チェック・`enabled:` を統合した。`--env` なしで全構成を検査するときの見出しの件数は、どれかの構成で検査した id の和集合（ユーザー判断）。
+- **読み込みエラーは書かれた場所を示す**（ユーザー判断）。ファイルがあればファイル名、ファイルのない task・target は `task <id> (no task file; defined by task.* keys)` の形で id を示す。文言は既存のまま（ユーザー判断）。これまで外れていた `enabled:` の値エラー・自己参照と、target の読み込みエラー（id すら出ないことがあった）をこれに揃えた。`loadTargetDefinitions` は `loadTaskDefinitions` と同じく baseDir を受け取る。決定 37 の「必ずファイル名」と「target はまだファイル名を示さない」を書き直した。
+- **validate**: 自己参照の `enabled:` を例外ではなくエラーとして報告する。値が不正な `enabled:` の task は宣言ありとして扱い、誤った依存エラーを重ねない。
+- **CLI の振り分けで文字列を解析しない**: `ValidationOutput.problems()` が各エラーを本文と構成名に分けて返し、CLI はその本文で tasks・targets 欄に振り分ける。前置き `[...] ` を文字列から外す処理（`[` で始まり `] ` を含まないエラーで先頭 1 文字を削る。今は起きない）を削除した（ユーザー判断：作り変え。`errors()` は従来どおり）。
+- **削除**: `MigrationGraph.validate()` と `ValidationResult`（ユーザー判断：デッドコード）。唯一の呼び出し元は、未解決の依存でも読み込めるようにした変更（f1bb149）で `hasCycle()` に置き換わっていた。tidy-notes の該当記述も直した。
+- CHANGELOG: #99 の項目（旧 Session 87）を時系列どおり Session 84b として 84 と 85 の間に移した。
+- Tests: TDD サイクルはすべて cycle-verifier で closed（件数の和集合は 1 回目の監査でテストの弱さを指摘され、overlay を 2 つにして直した）。
 
 ### 2026-12-02 (Session 86)
 
@@ -42,6 +44,16 @@ Claude session records. Newest entries first. This is the only place session rec
 - **CLI の `validate` が、ファイルに結び付かないエラーを表示していなかった**（監査で発見）。エラーをキーワードで各欄に振り分けており、上の 3 種はどの欄にも入らず「すべて OK、でも N 件のエラーで失敗」と出ていた。どの欄にも入らなかったエラーを最後に「Checking other configuration...」としてまとめて出す。
 - 英語版ユーザーガイドで `!raw` の段落から外れていた「`-D` の値は `\$` でエスケープ」の一文を元に戻した。
 - Tests: core・cli・gradle-plugin 100% passing。TDD 9 サイクル（うち 1 つは宣言した特性テスト）、すべて cycle-verifier で closed。
+
+### 2026-11-13 (Session 84b — PR #99, after Session 84 and before the PR #98 reviews)
+
+**`enabled:`（決定 38）を実装した。dev/test でだけ seed を入れるという、このシリーズの元の目的。** #98 に積む PR。
+
+- **disabled な task は D に入らない**。`enabled:` が false に解決された task はロード時に落とす。適用済みなら orphan になる。値は `true`/`false`（大文字小文字は問わない）だけを受け付ける。SmallRye の boolean 変換は未知の文字列を黙って false にするので使わない（打ち間違いで task が消え、適用済みのものが rollback 対象になるため）。
+- **2 つのルール**。どちらも「未解決の依存」と同じ層に置いた（ロードは通り、`status` は動き、`validate` は報告し、`up` は何も適用する前に拒否する）。runtime: 有効な task が disabled な task に依存する（「not defined」ではなく「disabled」と報告する）。static: `enabled:` を宣言しない task が、宣言する task に値によらず依存する。グラフに `declareDisabled` / `declareConditional` で記録するので、`UpService(graph, history)` のシグネチャは変えていない。
+- **`validate`**: 上の 2 ルールと、値の不正を報告する。disabled な task の項目は、それを無効にする構成では検査しない（ロードと同じ）。`--env` なしなら base と `environments/` のすべての overlay で検査し、同じエラーは 1 行にまとめて `[base, env: dev] …` と構成を前置きする。`--env` ありならその overlay だけ（ユーザーと決めた）。CLI の振り分けが前置き付きのエラーを落としていたのを直した。
+- **確認**: #98 の内容を CLI と Gradle の両方で実際に動かして確認した（overlay での上書き、ファイルのない task の追加と `up`、`${dbtype}` の解決、overlay の target 補完）。Gradle デーモンが H2 のファイルロックを持ち続ける件は環境の問題で、本変更とは無関係。
+- Tests: TDD サイクルはすべて cycle-verifier で closed。not-closed は 3 回あり、いずれも「テストのない分岐」の指摘だった。テストを足し、ミューテーションでその分岐が効いていることを確かめてから閉じた。
 
 ### 2026-11-13 (Session 84)
 
