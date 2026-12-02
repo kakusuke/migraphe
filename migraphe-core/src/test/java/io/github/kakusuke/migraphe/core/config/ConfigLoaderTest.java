@@ -653,6 +653,46 @@ class ConfigLoaderTest {
     }
 
     @Test
+    void shouldLetAVariableOverrideATaskButNotCreateOne(@TempDir Path tempDir) throws IOException {
+        Files.writeString(
+                tempDir.resolve("migraphe.yaml"),
+                """
+                project:
+                  name: test
+                history:
+                  target: db1
+                """);
+        Path targetsDir = tempDir.resolve("targets");
+        Files.createDirectories(targetsDir);
+        Files.writeString(targetsDir.resolve("db1.yaml"), "type: noop\n");
+        Path tasksDir = tempDir.resolve("tasks/db1");
+        Files.createDirectories(tasksDir);
+        Files.writeString(
+                tasksDir.resolve("greet.yaml"),
+                """
+                name: from the task file
+                target: db1
+                up: SELECT 1;
+                """);
+        PluginRegistry pluginRegistry = new PluginRegistry();
+        pluginRegistry.loadFromClasspath();
+        ConfigLoader loader = new ConfigLoader();
+        SmallRyeConfig config =
+                loader.loadConfig(
+                        tempDir,
+                        null,
+                        Map.of(
+                                "task.db1/ghost.name", "x",
+                                "task.db1/greet.name", "overridden"));
+
+        Map<NodeId, TaskDefinition<?>> tasks =
+                loader.loadTaskDefinitions(tempDir, config, pluginRegistry);
+
+        assertThat(tasks).containsOnlyKeys(NodeId.of("db1/greet"));
+        assertThat(tasks.get(NodeId.of("db1/greet")).name()).isEqualTo("overridden");
+    }
+
+    @Test
     void shouldLoadTasksInIdOrder(@TempDir Path tempDir) throws IOException {
         Files.writeString(
                 tempDir.resolve("migraphe.yaml"),

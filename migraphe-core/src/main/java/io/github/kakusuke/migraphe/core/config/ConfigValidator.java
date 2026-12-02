@@ -119,7 +119,7 @@ public class ConfigValidator {
 
         // Resolve the environment overlay when one was requested, so the effective (run-time)
         // configuration is what gets validated.
-        Map<String, String> overlay = new HashMap<>();
+        List<ConfigSource> overlay = new ArrayList<>();
         if (envName != null) {
             errors.addAll(loadOverlay(scanner, scanRoot, envName, overlay));
         }
@@ -159,7 +159,7 @@ public class ConfigValidator {
                     ConfigLoader.buildConfig(
                             new MultiFileYamlConfigSource(
                                     projectConfigFile, readableTargetFiles, readableTaskFiles),
-                            overlay.isEmpty() ? null : new MapConfigSource(overlay, 500),
+                            overlay.isEmpty() ? null : overlay.get(0),
                             variables);
         } catch (RuntimeException e) {
             errors.add(e.getMessage());
@@ -247,7 +247,7 @@ public class ConfigValidator {
     private record TaskInfo(String target, List<String> dependencies) {}
 
     /**
-     * Reads {@code environments/<envName>.yaml} into {@code overlay}, returning any problems found.
+     * Loads {@code environments/<envName>.yaml} into {@code overlay}, returning any problems found.
      *
      * <p>A missing or unreadable overlay yields a validation error rather than an exception, so the
      * rest of the configuration is still checked and every problem is reported in one run.
@@ -255,11 +255,11 @@ public class ConfigValidator {
      * @param scanner the scanner used to locate and list overlays
      * @param scanRoot the scan-root directory (the one containing {@code environments/})
      * @param envName the requested environment name
-     * @param overlay the map the overlay properties are read into
+     * @param overlay receives the overlay as a YAML source at ordinal 500, as the load registers it
      * @return the errors encountered, or an empty list when the overlay loaded cleanly
      */
     private List<String> loadOverlay(
-            YamlFileScanner scanner, Path scanRoot, String envName, Map<String, String> overlay) {
+            YamlFileScanner scanner, Path scanRoot, String envName, List<ConfigSource> overlay) {
         String relativePath = "environments/" + envName + ".yaml";
         Path envFile = scanner.findEnvironmentFile(scanRoot, envName);
 
@@ -276,7 +276,7 @@ public class ConfigValidator {
         }
 
         try {
-            overlay.putAll(MultiFileYamlConfigSource.rawAwareYamlSource(envFile).getProperties());
+            overlay.add(MultiFileYamlConfigSource.rawAwareYamlSource(envFile, 500));
             return List.of();
         } catch (IOException e) {
             return List.of(relativePath + ": Failed to load - " + e.getMessage());
