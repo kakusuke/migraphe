@@ -314,6 +314,42 @@ class ValidateCommandTest {
     }
 
     @Test
+    void shouldListAFileLessTaskOrTargetFoundUnderAnOverlayUnderItsSection() throws IOException {
+        createValidProject(tempDir);
+        Path environmentsDir = tempDir.resolve("environments");
+        Files.createDirectories(environmentsDir);
+        Files.writeString(
+                environmentsDir.resolve("production.yaml"),
+                """
+                task:
+                  test-db/003_seed:
+                    name: Seed
+                target:
+                  broken-db:
+                    type: not-a-registered-plugin
+                """);
+        ValidateCommand command = new ValidateCommand(tempDir, pluginRegistry, null, false);
+
+        command.execute();
+
+        String newline = System.lineSeparator();
+        assertThat(outputStream.toString(StandardCharsets.UTF_8))
+                .contains(
+                        "Checking targets (2)... FAIL"
+                                + newline
+                                + "  × [env: production] target broken-db (no target file; defined"
+                                + " by target.* keys): Unknown plugin type"
+                                + " 'not-a-registered-plugin'"
+                                + newline
+                                + "Checking tasks (2)... FAIL"
+                                + newline
+                                + "  × [env: production] task test-db/003_seed (no task file;"
+                                + " defined by task.* keys): Missing required property 'target'"
+                                + newline)
+                .doesNotContain("Checking other configuration...");
+    }
+
+    @Test
     void shouldCountAnUnparsableFileInItsSection() throws IOException {
         createValidProject(tempDir);
         Files.writeString(tempDir.resolve("targets/broken-db.yaml"), "type: [unclosed\n");
