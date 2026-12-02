@@ -148,8 +148,9 @@ public class ValidateCommand implements Command {
         }
 
         // 1b. Environment overlay (only when one was requested).
+        List<String> envErrors =
+                envName != null ? filterErrors(errors, "environments/") : List.of();
         if (envName != null) {
-            List<String> envErrors = filterErrors(errors, "environments/");
             printCheckResult(
                     "Checking environment overlay (" + envName + ")...",
                     envErrors.isEmpty(),
@@ -181,6 +182,21 @@ public class ValidateCommand implements Command {
         // 5. Graph structure
         List<String> cycleErrors = filterErrors(errors, "Circular");
         printCheckResult("Checking graph structure...", cycleErrors.isEmpty(), cycleErrors);
+
+        // 6. Whatever no check above claimed: an error not tied to a file, such as a task or
+        // target only configuration keys define, still has to be shown.
+        List<String> shown = new ArrayList<>();
+        shown.addAll(projectErrors);
+        shown.addAll(envErrors);
+        shown.addAll(targetErrors);
+        shown.addAll(taskFileErrors);
+        shown.addAll(depErrors);
+        shown.addAll(cycleErrors);
+        List<String> otherErrors = new ArrayList<>(errors);
+        otherErrors.removeAll(shown);
+        if (!otherErrors.isEmpty()) {
+            printCheckResult("Checking other configuration...", false, otherErrors);
+        }
     }
 
     private List<String> filterErrors(List<String> errors, String keyword) {
