@@ -6,6 +6,7 @@ import io.github.kakusuke.migraphe.core.plugin.PluginRegistry;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Locale;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -889,6 +890,54 @@ class ConfigValidatorTest {
                         "[base, env: dev, env: prod] tasks/test-db/report.yaml: Dependency"
                                 + " 'test-db/nothing' not found",
                         "[env: dev] tasks/test-db/seed.yaml: Target 'missing-db' not found");
+    }
+
+    @Test
+    void shouldKeepEachErrorApartFromTheConfigurationsItOccursUnder() throws IOException {
+        createValidProject(tempDir);
+        Path tasksDir = tempDir.resolve("tasks").resolve("test-db");
+        Files.writeString(
+                tasksDir.resolve("seed.yaml"),
+                """
+                name: Seed
+                target: missing-db
+                enabled: ${seed.enabled:false}
+                up: SELECT 1;
+                down: SELECT 1;
+                """);
+        Files.writeString(
+                tasksDir.resolve("report.yaml"),
+                """
+                name: Report
+                target: test-db
+                dependencies:
+                  - test-db/nothing
+                up: SELECT 1;
+                down: SELECT 1;
+                """);
+        Path environmentsDir = tempDir.resolve("environments");
+        Files.createDirectories(environmentsDir);
+        Files.writeString(environmentsDir.resolve("dev.yaml"), "seed:\n  enabled: true\n");
+        Files.writeString(environmentsDir.resolve("prod.yaml"), "seed:\n  enabled: false\n");
+
+        ConfigValidator.ValidationOutput result = validator.validate(tempDir);
+
+        assertThat(result.problems())
+                .containsExactly(
+                        new ConfigValidator.Problem(
+                                "tasks/test-db/report.yaml: Dependency 'test-db/nothing' not found",
+                                List.of("base", "env: dev", "env: prod")),
+                        new ConfigValidator.Problem(
+                                "tasks/test-db/seed.yaml: Target 'missing-db' not found",
+                                List.of("env: dev")));
+        assertThat(validator.validate(tempDir, "dev").problems())
+                .containsExactly(
+                        new ConfigValidator.Problem(
+                                "tasks/test-db/seed.yaml: Target 'missing-db' not found",
+                                List.of()),
+                        new ConfigValidator.Problem(
+                                "tasks/test-db/report.yaml: Dependency 'test-db/nothing' not found",
+                                List.of()));
     }
 
     @Test

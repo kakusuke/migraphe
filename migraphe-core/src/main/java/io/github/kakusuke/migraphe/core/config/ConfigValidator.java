@@ -48,8 +48,11 @@ public class ConfigValidator {
      * @param errors the accumulated error messages, empty when the configuration is valid
      * @param targetCount the number of target ids checked
      * @param taskCount the number of task ids checked
+     * @param problems each error apart from the configurations it occurs under, in the order of
+     *     {@code errors}
      */
-    public record ValidationOutput(List<String> errors, int targetCount, int taskCount) {
+    public record ValidationOutput(
+            List<String> errors, int targetCount, int taskCount, List<Problem> problems) {
         /**
          * Indicates whether validation passed.
          *
@@ -59,6 +62,15 @@ public class ConfigValidator {
             return errors.isEmpty();
         }
     }
+
+    /**
+     * One error, apart from the configurations it occurs under.
+     *
+     * @param message the error, without any configuration prefix
+     * @param configurations the configurations it occurs under ({@code base}, {@code env: dev}),
+     *     empty when only one configuration was validated
+     */
+    public record Problem(String message, List<String> configurations) {}
 
     /**
      * Validates the configuration rooted at the given directory, under the base configuration and
@@ -136,9 +148,13 @@ public class ConfigValidator {
             }
         }
         List<String> errors = new ArrayList<>();
+        List<Problem> problems = new ArrayList<>();
         labelsByError.forEach(
-                (error, labels) -> errors.add("[" + String.join(", ", labels) + "] " + error));
-        return new ValidationOutput(errors, targetIds.size(), taskIds.size());
+                (error, labels) -> {
+                    errors.add("[" + String.join(", ", labels) + "] " + error);
+                    problems.add(new Problem(error, labels));
+                });
+        return new ValidationOutput(errors, targetIds.size(), taskIds.size(), problems);
     }
 
     /** Validates the configuration under the base configuration or one overlay. */
@@ -334,7 +350,11 @@ public class ConfigValidator {
     /** What one configuration's validation found: its errors and the ids it checked. */
     private record Checked(List<String> errors, Set<String> targetIds, Set<NodeId> taskIds) {
         ValidationOutput output() {
-            return new ValidationOutput(errors, targetIds.size(), taskIds.size());
+            return new ValidationOutput(
+                    errors,
+                    targetIds.size(),
+                    taskIds.size(),
+                    errors.stream().map(error -> new Problem(error, List.of())).toList());
         }
     }
 
