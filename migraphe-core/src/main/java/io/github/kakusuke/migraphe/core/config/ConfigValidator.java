@@ -153,12 +153,18 @@ public class ConfigValidator {
             }
         }
 
-        SmallRyeConfig resolved =
-                ConfigLoader.buildConfig(
-                        new MultiFileYamlConfigSource(
-                                projectConfigFile, readableTargetFiles, readableTaskFiles),
-                        overlay.isEmpty() ? null : new MapConfigSource(overlay, 500),
-                        variables);
+        SmallRyeConfig resolved;
+        try {
+            resolved =
+                    ConfigLoader.buildConfig(
+                            new MultiFileYamlConfigSource(
+                                    projectConfigFile, readableTargetFiles, readableTaskFiles),
+                            overlay.isEmpty() ? null : new MapConfigSource(overlay, 500),
+                            variables);
+        } catch (RuntimeException e) {
+            errors.add(e.getMessage());
+            return new ValidationOutput(errors);
+        }
 
         Set<String> targetIdsWithFile = new HashSet<>();
         for (Path targetFile : readableTargetFiles) {

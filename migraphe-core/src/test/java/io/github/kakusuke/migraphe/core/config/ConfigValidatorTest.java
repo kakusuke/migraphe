@@ -684,6 +684,26 @@ class ConfigValidatorTest {
                                                 + " property 'target'"));
     }
 
+    @Test
+    void shouldReportAProjectValueFromAnEnvironmentOverlayThatDoesNotBind() throws IOException {
+        // Given: オーバーレイが project レベルの値を型の合わない値で上書きする
+        createValidProject(tempDir);
+        Path environmentsDir = tempDir.resolve("environments");
+        Files.createDirectories(environmentsDir);
+        Files.writeString(
+                environmentsDir.resolve("production.yaml"),
+                """
+                execution:
+                  max-parallelism: abc
+                """);
+
+        // When
+        ConfigValidator.ValidationOutput result = validator.validate(tempDir, "production");
+
+        // Then
+        assertThat(result.errors()).anyMatch(e -> e.contains("execution.max-parallelism"));
+    }
+
     private void createValidProject(Path baseDir) throws IOException {
         String projectYaml =
                 """
