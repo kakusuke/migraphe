@@ -39,6 +39,9 @@ a smell, check how its siblings do it — the "smell" is usually the file's esta
 
 ## Traps that will bite again
 
+- **A `x == null || …` check moved into a helper blinds NullAway.** It cannot see that
+  `isMissing(x) == false` means `x` is non-null, and the next use of `x` fails to compile. The repo
+  has no `@Contract` / `@EnsuresNonNullIf`; adding one is not a tidy, so leave such checks inline
 - **`Comparator.comparingInt(T::f).reversed()`** inside `.thenComparing(...)` can lose its type
   parameter (JDK-8043371). Use the explicit witness: `Comparator.<T>comparingInt(T::f).reversed()`
 - **`String.replaceAll(regex, …)` recompiles every call.** If it runs per item of a traversal,

@@ -335,7 +335,7 @@ public class ConfigValidator {
 
     /** Validates a target's resolved {@code type}. */
     private List<String> validateTargetType(String source, @Nullable String type) {
-        if (type == null) {
+        if (type == null || type.isEmpty()) {
             return List.of(source + ": Missing required property 'type'");
         }
         if (!pluginRegistry.hasPlugin(type)) {
@@ -372,13 +372,14 @@ public class ConfigValidator {
         Map<String, String> props = task.getProperties();
 
         // 'name' is required.
-        if (props.get("name") == null) {
+        String name = props.get("name");
+        if (name == null || name.isEmpty()) {
             errors.add(source + ": Missing required property 'name'");
         }
 
         // 'target' is required.
         String target = props.get("target");
-        if (target == null) {
+        if (target == null || target.isEmpty()) {
             errors.add(source + ": Missing required property 'target'");
         } else if (!validTargetIds.contains(target)) {
             errors.add(source + ": Target '" + target + "' not found");

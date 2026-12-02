@@ -763,6 +763,32 @@ class ConfigValidatorTest {
         assertThat(result.errors()).anyMatch(e -> e.contains("execution.max-parallelism"));
     }
 
+    @Test
+    void shouldReportAnEmptyRequiredValueAsMissing() throws IOException {
+        createValidProject(tempDir);
+        Files.writeString(
+                tempDir.resolve("targets/blank-db.yaml"),
+                """
+                type: ""
+                """);
+        Files.writeString(
+                tempDir.resolve("tasks/test-db/002_blank.yaml"),
+                """
+                name: ""
+                target: ""
+                up: SELECT 1;
+                down: SELECT 1;
+                """);
+
+        ConfigValidator.ValidationOutput result = validator.validate(tempDir);
+
+        assertThat(result.errors())
+                .containsExactlyInAnyOrder(
+                        "targets/blank-db.yaml: Missing required property 'type'",
+                        "tasks/test-db/002_blank.yaml: Missing required property 'name'",
+                        "tasks/test-db/002_blank.yaml: Missing required property 'target'");
+    }
+
     private void createValidProject(Path baseDir) throws IOException {
         String projectYaml =
                 """
