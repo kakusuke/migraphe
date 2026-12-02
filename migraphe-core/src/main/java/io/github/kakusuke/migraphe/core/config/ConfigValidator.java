@@ -13,7 +13,6 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.NoSuchElementException;
 import java.util.Set;
 import org.eclipse.microprofile.config.spi.ConfigSource;
 import org.jspecify.annotations.Nullable;
@@ -184,7 +183,7 @@ public class ConfigValidator {
                 task =
                         new PrefixedConfigSource(
                                 resolved, MultiFileYamlConfigSource.taskKeyPrefix(taskId));
-            } catch (NoSuchElementException e) {
+            } catch (RuntimeException e) {
                 errors.add("tasks/" + taskId.value() + ".yaml: " + e.getMessage());
                 continue;
             }

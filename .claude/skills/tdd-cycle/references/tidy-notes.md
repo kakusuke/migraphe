@@ -78,6 +78,9 @@ a smell, check how its siblings do it — the "smell" is usually the file's esta
   `getValue(name, String.class)` throws SRCFG00040 for a value that is merely empty
   (`dependencies: []`). `PrefixedConfigSource` reads with `getConfigValue` and falls back to
   `getValue` on `null` for exactly this pair — do not collapse it to either call alone
+- **A self-referencing `${a}` throws even from `getConfigValue`** — `IllegalArgumentException`
+  (SRCFG00025), not `NoSuchElementException`. A `catch` meant to turn "could not expand" into a
+  reported error must catch `RuntimeException`, or a self-reference escapes it
 - **Every plugin-supplied accessor `recordSuccess` calls is a new fault path, and they do not all
   degrade alike.** `fingerprintOf` catches and returns `null`, so a broken accessor costs the token
   but keeps the success record — the DDL is already committed and losing the record re-applies it.

@@ -450,6 +450,36 @@ class ConfigValidatorTest {
     }
 
     @Test
+    void shouldReportASelfReferencingVariableInATask() throws IOException {
+        // Given: task が自分自身を参照する変数を使う
+        createValidProject(tempDir);
+        Files.writeString(
+                tempDir.resolve("migraphe.yaml"),
+                """
+                project:
+                  name: test-project
+                history:
+                  target: test-db
+                loop: ${loop}
+                """);
+        Files.writeString(
+                tempDir.resolve("tasks").resolve("test-db").resolve("001_create_users.yaml"),
+                """
+                name: Create ${loop}
+                target: test-db
+                up: CREATE TABLE users (id SERIAL PRIMARY KEY);
+                down: DROP TABLE users;
+                """);
+
+        // When
+        ConfigValidator.ValidationOutput result = validator.validate(tempDir);
+
+        // Then
+        assertThat(result.errors())
+                .anyMatch(e -> e.startsWith("tasks/test-db/001_create_users.yaml: "));
+    }
+
+    @Test
     void shouldReportAnUnresolvableVariableInATargetType() throws IOException {
         // Given: target の type が未定義の変数を参照する
         createValidProject(tempDir);
