@@ -678,6 +678,26 @@ class ConfigValidatorTest {
     }
 
     @Test
+    void shouldReportADottedTaskKeyThatNamesNoField() throws IOException {
+        createValidProject(tempDir);
+        Path environmentsDir = tempDir.resolve("environments");
+        Files.createDirectories(environmentsDir);
+        Files.writeString(
+                environmentsDir.resolve("production.yaml"),
+                """
+                task:
+                  test-db/v1.0: Seed
+                """);
+
+        ConfigValidator.ValidationOutput result = validator.validate(tempDir, "production");
+
+        assertThat(result.errors())
+                .containsExactly(
+                        "A task key must name a field of the task, such as"
+                                + " task.\"test-db/v1.0\".name: task.\"test-db/v1.0\"");
+    }
+
+    @Test
     void shouldReportAnUnparsableFileOnceEvenWhenTheOverlayAlsoSetsItsKeys() throws IOException {
         // Given: 構文の壊れた task ファイルと target ファイルがあり、オーバーレイがそれぞれのキーも設定する
         createValidProject(tempDir);

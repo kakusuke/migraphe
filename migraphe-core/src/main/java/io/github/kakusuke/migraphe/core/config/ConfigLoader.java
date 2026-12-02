@@ -430,7 +430,7 @@ public class ConfigLoader {
             String rest = name.substring("task.".length());
             boolean quoted = rest.startsWith("\"");
             int end = quoted ? rest.indexOf('"', 1) : rest.indexOf('.');
-            if (end < 0) {
+            if (end < 0 || (quoted && !rest.startsWith(".", end + 1))) {
                 onMalformedKey.accept(
                         "A task key must name a field of the task, such as "
                                 + name
