@@ -595,6 +595,43 @@ class ConfigValidatorTest {
     }
 
     @Test
+    void shouldNameAFileLessTaskOrTargetByItsIdRatherThanAFile() throws IOException {
+        // Given: オーバーレイが、ファイルのない task（target なし）と target（type 誤り）を定義する
+        createValidProject(tempDir);
+        Path environmentsDir = tempDir.resolve("environments");
+        Files.createDirectories(environmentsDir);
+        Files.writeString(
+                environmentsDir.resolve("production.yaml"),
+                """
+                task:
+                  test-db/003_seed_userz:
+                    name: Seed users
+                target:
+                  broken-db:
+                    type: not-a-registered-plugin
+                """);
+
+        // When
+        ConfigValidator.ValidationOutput result = validator.validate(tempDir, "production");
+
+        // Then
+        assertThat(result.errors())
+                .noneMatch(e -> e.contains("tasks/test-db/003_seed_userz.yaml"))
+                .noneMatch(e -> e.contains("targets/broken-db.yaml"))
+                .anyMatch(
+                        e ->
+                                e.startsWith(
+                                                "task test-db/003_seed_userz (no task file;"
+                                                        + " defined by task.* keys): ")
+                                        && e.contains("'target'"))
+                .anyMatch(
+                        e ->
+                                e.startsWith(
+                                        "target broken-db (no target file; defined by"
+                                                + " target.* keys): "));
+    }
+
+    @Test
     void shouldReportATaskKeyThatNamesNoField() throws IOException {
         // Given: オーバーレイの task がマップではなくスカラー
         createValidProject(tempDir);

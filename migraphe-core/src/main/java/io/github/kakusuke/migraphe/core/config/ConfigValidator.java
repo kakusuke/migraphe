@@ -160,24 +160,26 @@ public class ConfigValidator {
                         overlay.isEmpty() ? null : new MapConfigSource(overlay, 500),
                         variables);
 
+        Set<String> targetIdsWithFile = new HashSet<>();
+        for (Path targetFile : readableTargetFiles) {
+            targetIdsWithFile.add(targetIdOf(targetFile));
+        }
+
         for (String targetId : ConfigLoader.extractTargetIds(resolved)) {
+            String targetSource = describeTarget(targetId, targetIdsWithFile);
             ConfigValue typeValue;
             try {
                 typeValue = resolved.getConfigValue("target." + targetId + ".type");
             } catch (RuntimeException e) {
-                errors.add("targets/" + targetId + ".yaml: " + e.getMessage());
+                errors.add(targetSource + ": " + e.getMessage());
                 continue;
             }
             String type = typeValue.getValue();
             if (type == null && typeValue.getRawValue() != null) {
-                errors.add(
-                        "targets/"
-                                + targetId
-                                + ".yaml: Could not expand 'type': "
-                                + typeValue.getRawValue());
+                errors.add(targetSource + ": Could not expand 'type': " + typeValue.getRawValue());
                 continue;
             }
-            List<String> targetErrors = validateTargetType(targetId, type);
+            List<String> targetErrors = validateTargetType(targetSource, type);
             if (targetErrors.isEmpty() && type != null) {
                 validTargetIds.add(targetId);
                 // Capture the effective target type for later plugin-specific task validation.
@@ -199,16 +201,17 @@ public class ConfigValidator {
         }
 
         for (NodeId taskId : taskIds) {
+            String taskSource = describeTask(taskId, readableTaskFiles);
             PrefixedConfigSource task;
             try {
                 task =
                         new PrefixedConfigSource(
                                 resolved, MultiFileYamlConfigSource.taskKeyPrefix(taskId));
             } catch (RuntimeException e) {
-                errors.add("tasks/" + taskId.value() + ".yaml: " + e.getMessage());
+                errors.add(taskSource + ": " + e.getMessage());
                 continue;
             }
-            List<String> taskErrors = validateTask(task, taskId, validTargetIds, targetTypes);
+            List<String> taskErrors = validateTask(task, taskSource, validTargetIds, targetTypes);
             if (taskErrors.isEmpty()) {
                 validTasks.put(taskId, extractTaskInfo(task));
             } else {
@@ -225,9 +228,8 @@ public class ConfigValidator {
                 NodeId depNodeId = NodeId.of(depId);
                 if (!validTasks.containsKey(depNodeId)) {
                     errors.add(
-                            "tasks/"
-                                    + taskId.value()
-                                    + ".yaml: Dependency '"
+                            describeTask(taskId, readableTaskFiles)
+                                    + ": Dependency '"
                                     + depId
                                     + "' not found");
                 }
@@ -300,14 +302,33 @@ public class ConfigValidator {
         }
     }
 
+    /**
+     * Names a target in an error: its file, or — for a target only {@code target.*} keys define,
+     * such as one an environment overlay adds — its id.
+     */
+    private static String describeTarget(String targetId, Set<String> targetIdsWithFile) {
+        return targetIdsWithFile.contains(targetId)
+                ? "targets/" + targetId + ".yaml"
+                : "target " + targetId + " (no target file; defined by target.* keys)";
+    }
+
+    /**
+     * Names a task in an error: its file, or — for a task only {@code task.*} keys define — its id,
+     * as the load does.
+     */
+    private static String describeTask(NodeId taskId, Map<NodeId, Path> taskFiles) {
+        return taskFiles.containsKey(taskId)
+                ? "tasks/" + taskId.value() + ".yaml"
+                : "task " + taskId.value() + " (no task file; defined by task.* keys)";
+    }
+
     /** Validates a target's resolved {@code type}. */
-    private List<String> validateTargetType(String targetId, @Nullable String type) {
-        String relativePath = "targets/" + targetId + ".yaml";
+    private List<String> validateTargetType(String source, @Nullable String type) {
         if (type == null) {
-            return List.of(relativePath + ": Missing required property 'type'");
+            return List.of(source + ": Missing required property 'type'");
         }
         if (!pluginRegistry.hasPlugin(type)) {
-            return List.of(relativePath + ": Unknown plugin type '" + type + "'");
+            return List.of(source + ": Unknown plugin type '" + type + "'");
         }
         return List.of();
     }
@@ -315,29 +336,28 @@ public class ConfigValidator {
     /** Validates a single task's resolved keys. */
     private List<String> validateTask(
             ConfigSource task,
-            NodeId taskId,
+            String source,
             Set<String> validTargetIds,
             Map<String, String> targetTypes) {
         List<String> errors = new ArrayList<>();
-        String relativePath = "tasks/" + taskId.value() + ".yaml";
         Map<String, String> props = task.getProperties();
 
         // 'name' is required.
         if (props.get("name") == null) {
-            errors.add(relativePath + ": Missing required property 'name'");
+            errors.add(source + ": Missing required property 'name'");
         }
 
         // 'target' is required.
         String target = props.get("target");
         if (target == null) {
-            errors.add(relativePath + ": Missing required property 'target'");
+            errors.add(source + ": Missing required property 'target'");
         } else if (!validTargetIds.contains(target)) {
-            errors.add(relativePath + ": Target '" + target + "' not found");
+            errors.add(source + ": Target '" + target + "' not found");
         } else {
             // Run plugin-specific validation using the target's type.
             String type = targetTypes.get(target);
             if (type != null) {
-                errors.addAll(validateWithPlugin(task, type, relativePath));
+                errors.addAll(validateWithPlugin(task, type, source));
             }
         }
 
@@ -347,7 +367,7 @@ public class ConfigValidator {
     /**
      * Runs plugin-specific validation by mapping the task file onto the plugin's task definition.
      */
-    private List<String> validateWithPlugin(ConfigSource task, String type, String relativePath) {
+    private List<String> validateWithPlugin(ConfigSource task, String type, String source) {
         List<String> errors = new ArrayList<>();
 
         try {
@@ -373,7 +393,7 @@ public class ConfigValidator {
                     && definition.down().isEmpty()
                     && definition.noWayBack().isEmpty()) {
                 errors.add(
-                        relativePath
+                        source
                                 + ": defines neither down: nor no_way_back:. Write the rollback, or"
                                 + " state why there is none so the decision is on record.");
             }
@@ -381,13 +401,13 @@ public class ConfigValidator {
         } catch (io.smallrye.config.ConfigValidationException e) {
             // Extract messages from the SmallRye validation error.
             for (String problem : extractValidationProblems(e)) {
-                errors.add(relativePath + ": " + problem);
+                errors.add(source + ": " + problem);
             }
         } catch (Exception e) {
             // Other errors (mapping failures, etc.).
             String message = e.getMessage();
             if (message != null && message.contains("required")) {
-                errors.add(relativePath + ": " + message);
+                errors.add(source + ": " + message);
             }
         }
 
