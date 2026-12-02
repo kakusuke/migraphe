@@ -192,13 +192,7 @@ public class ConfigValidator {
         // 3. Validate each task as resolved.
         Map<NodeId, TaskInfo> validTasks = new HashMap<>();
 
-        Set<NodeId> taskIds;
-        try {
-            taskIds = ConfigLoader.extractTaskIds(resolved);
-        } catch (ConfigurationException e) {
-            errors.add(e.getMessage());
-            taskIds = Set.of();
-        }
+        Set<NodeId> taskIds = ConfigLoader.extractTaskIds(resolved, errors::add);
 
         for (NodeId taskId : taskIds) {
             String taskSource = describeTask(taskId, readableTaskFiles);

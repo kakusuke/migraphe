@@ -651,6 +651,39 @@ class ConfigValidatorTest {
         assertThat(result.errors()).anyMatch(e -> e.contains("task.test-db/seed"));
     }
 
+    @Test
+    void shouldKeepCheckingOtherTasksPastATaskKeyThatNamesNoField() throws IOException {
+        // Given: オーバーレイの task キーが壊れており、別の task ファイルには target がない
+        createValidProject(tempDir);
+        Files.writeString(
+                tempDir.resolve("tasks").resolve("test-db").resolve("001_create_users.yaml"),
+                """
+                name: Create users table
+                up: CREATE TABLE users (id SERIAL PRIMARY KEY);
+                down: DROP TABLE users;
+                """);
+        Path environmentsDir = tempDir.resolve("environments");
+        Files.createDirectories(environmentsDir);
+        Files.writeString(
+                environmentsDir.resolve("production.yaml"),
+                """
+                task:
+                  test-db/seed: Seed
+                """);
+
+        // When
+        ConfigValidator.ValidationOutput result = validator.validate(tempDir, "production");
+
+        // Then: 壊れたキーと、もう一方の task の問題が両方報告される
+        assertThat(result.errors())
+                .anyMatch(e -> e.contains("task.test-db/seed"))
+                .anyMatch(
+                        e ->
+                                e.equals(
+                                        "tasks/test-db/001_create_users.yaml: Missing required"
+                                                + " property 'target'"));
+    }
+
     private void createValidProject(Path baseDir) throws IOException {
         String projectYaml =
                 """

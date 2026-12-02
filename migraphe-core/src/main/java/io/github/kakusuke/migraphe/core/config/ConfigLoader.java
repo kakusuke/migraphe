@@ -17,6 +17,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.stream.StreamSupport;
 import org.eclipse.microprofile.config.spi.ConfigSource;
 import org.jspecify.annotations.Nullable;
@@ -404,6 +405,22 @@ public class ConfigLoader {
      * @return the distinct task ids found
      */
     static Set<NodeId> extractTaskIds(SmallRyeConfig config) {
+        return extractTaskIds(
+                config,
+                message -> {
+                    throw new ConfigurationException(message);
+                });
+    }
+
+    /**
+     * Extracts the task ids as {@link #extractTaskIds(SmallRyeConfig)} does, handing the message
+     * for each key that names no field to {@code onMalformedKey} and skipping that key.
+     *
+     * @param config the merged config to inspect
+     * @param onMalformedKey receives the message for each key that names no field
+     * @return the distinct task ids found among the well-formed keys
+     */
+    static Set<NodeId> extractTaskIds(SmallRyeConfig config, Consumer<String> onMalformedKey) {
         Set<NodeId> taskIds = new LinkedHashSet<>();
         for (String name : config.getPropertyNames()) {
             if (!name.startsWith("task.")) {
@@ -413,11 +430,12 @@ public class ConfigLoader {
             boolean quoted = rest.startsWith("\"");
             int end = quoted ? rest.indexOf('"', 1) : rest.indexOf('.');
             if (end < 0) {
-                throw new ConfigurationException(
+                onMalformedKey.accept(
                         "A task key must name a field of the task, such as "
                                 + name
                                 + ".name: "
                                 + name);
+                continue;
             }
             String id = quoted ? rest.substring(1, end) : rest.substring(0, end);
             taskIds.add(NodeId.of(id));
