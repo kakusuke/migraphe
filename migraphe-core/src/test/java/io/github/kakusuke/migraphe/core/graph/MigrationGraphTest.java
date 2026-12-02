@@ -7,7 +7,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import io.github.kakusuke.migraphe.api.graph.Fingerprinter;
 import io.github.kakusuke.migraphe.api.graph.MigrationNode;
 import io.github.kakusuke.migraphe.api.graph.NodeId;
-import io.github.kakusuke.migraphe.core.common.ValidationResult;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -160,37 +159,6 @@ class MigrationGraphTest {
     }
 
     @Test
-    void shouldValidateGraph() {
-        // given
-        MigrationGraph graph = MigrationGraph.create();
-        MigrationNode node = node("node-1").build();
-        graph.addNode(node);
-
-        // when
-        ValidationResult result = graph.validate();
-
-        // then
-        assertThat(result.isValid()).isTrue();
-    }
-
-    @Test
-    void shouldFailValidationWhenGraphHasCycle() {
-        // given: cycle node1 -> node2 -> node1
-        MigrationGraph graph = MigrationGraph.create();
-        MigrationNode node1 = node("node-1").dependencies(NodeId.of("node-2")).build();
-        MigrationNode node2 = node("node-2").dependencies(NodeId.of("node-1")).build();
-        graph.addNode(node1);
-        graph.addNode(node2);
-
-        // when
-        ValidationResult result = graph.validate();
-
-        // then
-        assertThat(result.isValid()).isFalse();
-        assertThat(result.errors()).anyMatch(e -> e.contains("cycle"));
-    }
-
-    @Test
     void shouldThrowExceptionWhenAddingDuplicateNode() {
         // given
         MigrationGraph graph = MigrationGraph.create();
@@ -206,30 +174,13 @@ class MigrationGraphTest {
     }
 
     @Test
-    void shouldDetectDanglingDependencyViaValidate() {
-        // given: addNode no longer validates dependency existence; validate() catches it instead
-        MigrationGraph graph = MigrationGraph.create();
-        NodeId nonExistent = NodeId.of("non-existent");
-        MigrationNode node = node("node-1").dependencies(nonExistent).build();
-
-        // when
-        graph.addNode(node); // no longer throws
-
-        // then
-        ValidationResult result = graph.validate();
-        assertThat(result.isValid()).isFalse();
-        assertThat(result.errors()).anyMatch(e -> e.contains("depends on non-existent node"));
-    }
-
-    @Test
     void fromNodesUpWithDanglingDependency_doesNotThrow() {
         // given
         MigrationNode node = node("node-1").dependencies(NodeId.of("missing")).build();
 
-        // when & then: fromNodesUp must not throw on dangling deps (validate() handles it)
+        // when & then: fromNodesUp must not throw on dangling deps
         MigrationGraph graph = MigrationGraph.fromNodesUp(List.of(node));
         assertThat(graph.size()).isEqualTo(1);
-        assertThat(graph.validate().isValid()).isFalse();
     }
 
     @Test

@@ -5,7 +5,6 @@ import io.github.kakusuke.migraphe.api.graph.MigrationGraphView;
 import io.github.kakusuke.migraphe.api.graph.MigrationNode;
 import io.github.kakusuke.migraphe.api.graph.NodeId;
 import io.github.kakusuke.migraphe.api.task.RollbackPayloadProvider;
-import io.github.kakusuke.migraphe.core.common.ValidationResult;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -26,8 +25,8 @@ import java.util.function.Predicate;
  * #addNode(MigrationNode)}, or built in one shot from a node list with {@link #fromNodesUp(List)}
  * (forward dependency edges) or {@link #fromNodesDown(List)} (reversed edges, for rollback).
  * Structural integrity — the absence of cycles and of dangling dependency references — is not
- * enforced on mutation; call {@link #validate()} (or {@link #hasCycle()}) before planning
- * execution.
+ * enforced on mutation; call {@link #hasCycle()} and {@link #unresolvedDependencies()} before
+ * planning execution.
  *
  * <p>Instances are not thread-safe.
  */
@@ -70,7 +69,7 @@ public final class MigrationGraph implements MigrationGraphView {
      *
      * <p>The node's declared dependencies are recorded as outgoing edges as-is; whether those
      * dependency targets actually exist in the graph is not checked here but later by {@link
-     * #validate()}.
+     * #unresolvedDependencies()}.
      *
      * @param node the migration node to add; its {@link MigrationNode#id() id} must not already be
      *     present in the graph
@@ -403,9 +402,8 @@ public final class MigrationGraph implements MigrationGraphView {
      * no record of that being a decision — and by then it is too late to ask, because the migration
      * has run. The definition is the only place the question can still be answered.
      *
-     * <p>Deliberately not part of {@link #validate()}: that runs on every load, and a project in
-     * this state must still be able to report its status. A run that would apply something is what
-     * stops.
+     * <p>Deliberately not checked at load, which every command runs: a project in this state must
+     * still be able to report its status. A run that would apply something is what stops.
      *
      * @return the offending node ids, empty when every node declares one or the other
      */
@@ -445,35 +443,6 @@ public final class MigrationGraph implements MigrationGraphView {
             }
         }
         return offenders;
-    }
-
-    /**
-     * Validates the structural integrity of the graph.
-     *
-     * <p>Two conditions are checked: the graph must be acyclic, and every dependency declared by a
-     * node (via {@link MigrationNode#dependencies()}) must reference a node that actually exists in
-     * the graph. The node's own declared dependencies are used as the source of truth here rather
-     * than the adjacency list, because {@link #fromNodesUp(List)}/{@link #fromNodesDown(List)} may
-     * filter the adjacency list down to the supplied node subset.
-     *
-     * @return a {@linkplain ValidationResult#valid() valid} result when no problems are found, or
-     *     an {@linkplain ValidationResult#invalid(List) invalid} result listing each cycle and/or
-     *     dangling dependency reference
-     */
-    public ValidationResult validate() {
-        List<String> errors = new ArrayList<>();
-
-        if (hasCycle()) {
-            errors.add("Graph contains a cycle (circular dependency)");
-        }
-
-        for (Map.Entry<NodeId, Set<NodeId>> entry : unresolvedDependencies().entrySet()) {
-            for (NodeId depId : entry.getValue()) {
-                errors.add("Node " + entry.getKey() + " depends on non-existent node: " + depId);
-            }
-        }
-
-        return errors.isEmpty() ? ValidationResult.valid() : ValidationResult.invalid(errors);
     }
 
     /**
