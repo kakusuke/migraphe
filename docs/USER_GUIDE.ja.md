@@ -432,7 +432,7 @@ task:
     name: Seed users (dev)
 ```
 
-ドットを含む id は引用符で囲んでください（`"db1/v1.2":`）。`tasks/` にファイルのない id を書くと、その id の task が定義されます。つまり overlay から task を追加することができます。そのため id を書き間違えると、項目の足りない task として現れ、`validate` でもロード時でもエラーになります。`validate` は、`--env` で指定した overlay（Gradle では拡張の `variables` も）を適用し、値を解決した後の設定を検査します。ファイルのない task や target のエラーは、ファイル名ではなく id で示されます。
+overlay では、ドットを含む id もそのまま書きます（`db1/v1.2:`）。`-D` のプロパティや Gradle の変数で指定するときは、ドットを含む id をキーの中で引用符で囲みます（`task."db1/v1.2".name`）。`tasks/` にファイルのない id を書くと、その id の task が定義されます。つまり overlay から task を追加することができます。そのため id を書き間違えると、項目の足りない task として現れ、`validate` でもロード時でもエラーになります。`validate` は、`--env` で指定した overlay（Gradle では拡張の `variables` も）を適用し、値を解決した後の設定を検査します。ファイルのない task や target のエラーは、ファイル名ではなく id で示されます。
 
 **値を変えたときの扱い。** task は、実行時の設定で解決した内容で履歴と比較されます。task の本文に届く値（変数、overlay、SQL から参照しているパスワードの変更など）を変えると、`status` でその task に `[!]` が付きます。今実行される内容が、適用済みの内容と違うからです。ほかの編集と同じく、[`amend`](#定義を適用済みとして記録amend) か `rebuild` で解消してください。同じデータベースを指す2つの overlay で task の解決結果が違う場合は、それぞれ相手が適用した内容に `[!]` が付きます。
 
@@ -1144,8 +1144,8 @@ Validation
 ==========
 
 Checking project configuration... OK
-Checking targets (2 files)... OK
-Checking tasks (5 files)... OK
+Checking targets (2)... OK
+Checking tasks (5)... OK
 Checking dependencies... OK
 Checking graph structure... OK
 
@@ -1159,9 +1159,9 @@ Validation
 ==========
 
 Checking project configuration... OK
-Checking targets (2 files)... FAIL
+Checking targets (2)... FAIL
   × targets/test-db.yaml: Missing required property 'type'
-Checking tasks (5 files)... FAIL
+Checking tasks (5)... FAIL
   × tasks/db1/create_users.yaml: Missing required property 'name'
   × tasks/db1/add_index.yaml: Target 'nonexistent' not found
 Checking dependencies... FAIL

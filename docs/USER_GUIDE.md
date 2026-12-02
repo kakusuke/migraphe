@@ -436,7 +436,7 @@ task:
     name: Seed users (dev)
 ```
 
-An id that holds a dot must be quoted (`"db1/v1.2":`). An id with no file under `tasks/` defines a task of that id, so an overlay can add a task; a mistyped id therefore shows up as a task with missing fields, which both `validate` and the load report. `validate` checks the configuration as it resolves, with the overlay given by `--env` (and, in Gradle, the extension's `variables`) applied. A task or target that no file declares is reported by its id rather than a file name.
+In an overlay, write the id as it is, dot or not (`db1/v1.2:`). As a `-D` property or a Gradle variable, an id that holds a dot is quoted inside the key: `task."db1/v1.2".name`. An id with no file under `tasks/` defines a task of that id, so an overlay can add a task; a mistyped id therefore shows up as a task with missing fields, which both `validate` and the load report. `validate` checks the configuration as it resolves, with the overlay given by `--env` (and, in Gradle, the extension's `variables`) applied. A task or target that no file declares is reported by its id rather than a file name.
 
 **What changing a value means.** A task is compared with the history as it resolves under the configuration you run with. Changing a value that reaches a task's text — a variable, an overlay, a rotated password referenced from SQL — makes that task show `[!]` in `status`, because what would run now differs from what was applied. Resolve it with [`amend`](#recording-definitions-as-applied-amend) or `rebuild` as for any edit. Two overlays that point at the same database and resolve a task differently will each show `[!]` for what the other applied.
 
@@ -1175,8 +1175,8 @@ Validation
 ==========
 
 Checking project configuration... OK
-Checking targets (2 files)... OK
-Checking tasks (5 files)... OK
+Checking targets (2)... OK
+Checking tasks (5)... OK
 Checking dependencies... OK
 Checking graph structure... OK
 
@@ -1190,9 +1190,9 @@ Validation
 ==========
 
 Checking project configuration... OK
-Checking targets (2 files)... FAIL
+Checking targets (2)... FAIL
   × targets/test-db.yaml: Missing required property 'type'
-Checking tasks (5 files)... FAIL
+Checking tasks (5)... FAIL
   × tasks/db1/create_users.yaml: Missing required property 'name'
   × tasks/db1/add_index.yaml: Target 'nonexistent' not found
 Checking dependencies... FAIL
