@@ -7,7 +7,6 @@ import io.github.kakusuke.migraphe.api.spi.TaskDefinition;
 import io.github.kakusuke.migraphe.core.plugin.PluginRegistry;
 import io.smallrye.config.SmallRyeConfig;
 import io.smallrye.config.SmallRyeConfigBuilder;
-import io.smallrye.config.source.yaml.YamlConfigSource;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Collections;
@@ -424,7 +423,7 @@ public class ConfigLoader {
      */
     static Set<NodeId> extractTaskIds(SmallRyeConfig config, Consumer<String> onMalformedKey) {
         Set<NodeId> taskIds = new LinkedHashSet<>();
-        for (String name : yamlPropertyNames(config)) {
+        for (String name : config.getPropertyNames()) {
             if (!name.startsWith("task.")) {
                 continue;
             }
@@ -445,20 +444,6 @@ public class ConfigLoader {
         return taskIds.stream()
                 .sorted(Comparator.comparing(NodeId::value))
                 .collect(Collectors.toCollection(LinkedHashSet::new));
-    }
-
-    /**
-     * The property names the YAML files and the environment overlay contribute. A {@code -D},
-     * Gradle or OS-environment key can override a task's value but cannot create a task.
-     */
-    private static Set<String> yamlPropertyNames(SmallRyeConfig config) {
-        Set<String> names = new LinkedHashSet<>();
-        for (ConfigSource source : config.getConfigSources()) {
-            if (source instanceof MultiFileYamlConfigSource || source instanceof YamlConfigSource) {
-                names.addAll(source.getPropertyNames());
-            }
-        }
-        return names;
     }
 
     /**
