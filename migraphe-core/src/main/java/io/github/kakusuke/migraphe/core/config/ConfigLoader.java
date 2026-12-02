@@ -5,7 +5,6 @@ import io.github.kakusuke.migraphe.api.spi.MigraphePlugin;
 import io.github.kakusuke.migraphe.api.spi.TargetDefinition;
 import io.github.kakusuke.migraphe.api.spi.TaskDefinition;
 import io.github.kakusuke.migraphe.core.plugin.PluginRegistry;
-import io.smallrye.config.ConfigMapping;
 import io.smallrye.config.SmallRyeConfig;
 import io.smallrye.config.SmallRyeConfigBuilder;
 import java.io.IOException;
@@ -21,6 +20,7 @@ import java.util.Set;
 import java.util.stream.StreamSupport;
 import org.eclipse.microprofile.config.spi.ConfigSource;
 import org.jspecify.annotations.Nullable;
+import org.yaml.snakeyaml.error.YAMLException;
 
 /**
  * Loads Migraphe's multi-file YAML configuration into a {@link SmallRyeConfig}.
@@ -106,7 +106,6 @@ public class ConfigLoader {
     public SmallRyeConfig loadConfig(
             Path baseDir, @Nullable String envName, Map<String, String> variables) {
         YamlFileScanner scanner = new YamlFileScanner();
-        TaskIdGenerator idGenerator = new TaskIdGenerator();
 
         // 1. Discover the project config file (migraphe.yaml).
         Path projectConfigFile = scanner.findProjectConfig(baseDir);
@@ -120,12 +119,7 @@ public class ConfigLoader {
         List<Path> targetFiles = scanner.scanTargetFiles(scanRoot);
 
         // 3. Scan the task files (tasks/**/*.yaml) and generate their task ids.
-        List<Path> taskFilePaths = scanner.scanTaskFiles(scanRoot);
-        Map<NodeId, Path> taskFiles = new HashMap<>();
-        for (Path taskFile : taskFilePaths) {
-            NodeId taskId = idGenerator.generateTaskId(scanRoot, taskFile);
-            taskFiles.put(taskId, taskFile);
-        }
+        Map<NodeId, Path> taskFiles = scanTaskFiles(scanner, scanRoot);
 
         // 4. Build the merged MultiFileYamlConfigSource.
         MultiFileYamlConfigSource multiFileSource =
@@ -143,7 +137,7 @@ public class ConfigLoader {
         if (envFile != null) {
             try {
                 envSource = MultiFileYamlConfigSource.rawAwareYamlSource(envFile, 500);
-            } catch (IOException e) {
+            } catch (IOException | YAMLException e) {
                 throw new ConfigurationException("Failed to load environment file: " + envFile, e);
             }
         }
@@ -234,21 +228,32 @@ public class ConfigLoader {
      * selects a target whose {@code type} identifies the plugin; the task's keys are then mapped
      * onto that plugin's task-definition type.
      *
-     * @param baseDir the project base directory; no longer read, since the tasks come from {@code
-     *     mainConfig}
-     * @param mainConfig the merged main config containing the {@code task.*} entries
+     * <p>The task files are scanned only to name them when a task fails to load: a task's values
+     * come from {@code mainConfig}, so they are expanded and can be overridden.
+     *
+     * @param baseDir the project base directory (the scan root is resolved internally from {@code
+     *     project.scan-root})
+     * @param mainConfig the merged main config holding the {@code task.*} and {@code target.*} keys
      * @param pluginRegistry the registry used to resolve plugins by type
      * @return a map from task {@link NodeId} to its loaded {@link TaskDefinition}, in unspecified
      *     order
-     * @throws ConfigurationException if a task's target type is unknown
+     * @throws ConfigurationException if a task fails to load, naming its task file or, for a task
+     *     no file declares, its id
      */
     public Map<NodeId, TaskDefinition<?>> loadTaskDefinitions(
             Path baseDir, SmallRyeConfig mainConfig, PluginRegistry pluginRegistry) {
 
+        YamlFileScanner scanner = new YamlFileScanner();
+        Path projectConfigFile = scanner.findProjectConfig(baseDir);
+        Path scanRoot =
+                projectConfigFile != null ? resolveScanRoot(baseDir, projectConfigFile) : baseDir;
+        Map<NodeId, Path> taskFiles = scanTaskFiles(scanner, scanRoot);
+
         Map<NodeId, TaskDefinition<?>> taskDefinitions = new LinkedHashMap<>();
 
         for (NodeId nodeId : extractTaskIds(mainConfig)) {
-            TaskDefinition<?> taskDef = loadTaskDefinition(nodeId, mainConfig, pluginRegistry);
+            TaskDefinition<?> taskDef =
+                    loadTaskDefinition(nodeId, taskFiles.get(nodeId), mainConfig, pluginRegistry);
             taskDefinitions.put(nodeId, taskDef);
         }
 
@@ -421,6 +426,22 @@ public class ConfigLoader {
     }
 
     /**
+     * Lists the task files under {@code scanRoot}, keyed by the task id each one's path gives.
+     *
+     * @param scanner the scanner that finds the files
+     * @param scanRoot the scan root holding {@code tasks/}
+     * @return the task files by id
+     */
+    private static Map<NodeId, Path> scanTaskFiles(YamlFileScanner scanner, Path scanRoot) {
+        TaskIdGenerator idGenerator = new TaskIdGenerator();
+        Map<NodeId, Path> taskFiles = new HashMap<>();
+        for (Path taskFile : scanner.scanTaskFiles(scanRoot)) {
+            taskFiles.put(idGenerator.generateTaskId(scanRoot, taskFile), taskFile);
+        }
+        return taskFiles;
+    }
+
+    /**
      * Loads a single {@link TaskDefinition} from the task's task keys ({@link
      * MultiFileYamlConfigSource#taskKeyPrefix}) in {@code mainConfig}.
      *
@@ -431,35 +452,62 @@ public class ConfigLoader {
      *
      * @param nodeId the task's id, which names its task keys ({@link
      *     MultiFileYamlConfigSource#taskKeyPrefix}) in {@code mainConfig}
+     * @param taskFile the task file, named in error messages; {@code null} for a task only {@code
+     *     task.*} keys define
      * @param mainConfig the merged main config, used to look up the target's type
      * @param pluginRegistry the registry used to resolve the plugin by type
      * @return the loaded task definition
-     * @throws ConfigurationException if its target type is unknown
+     * @throws ConfigurationException naming {@code taskFile} (or, without one, the task's id),
+     *     whatever stopped the load: a value that cannot be resolved, no target, a target with no
+     *     usable type or no plugin, or a field the plugin's mapping rejects
      */
     public TaskDefinition<?> loadTaskDefinition(
-            NodeId nodeId, SmallRyeConfig mainConfig, PluginRegistry pluginRegistry) {
-        String prefix = MultiFileYamlConfigSource.taskKeyPrefix(nodeId);
+            NodeId nodeId,
+            @Nullable Path taskFile,
+            SmallRyeConfig mainConfig,
+            PluginRegistry pluginRegistry) {
+        String source = describeTaskSource(nodeId, taskFile);
+        try {
+            return mapTaskDefinition(nodeId, source, mainConfig, pluginRegistry);
+        } catch (ConfigurationException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw new ConfigurationException("Failed to load " + source + ": " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Where a task comes from, as an error message names it: its file, or — for a task only {@code
+     * task.*} keys define, such as one an environment overlay adds — its id.
+     */
+    private static String describeTaskSource(NodeId nodeId, @Nullable Path taskFile) {
+        return taskFile != null
+                ? "task file " + taskFile
+                : "task " + nodeId.value() + " (no task file; defined by task.* keys)";
+    }
+
+    /**
+     * Does the work of {@link #loadTaskDefinition}, throwing whatever SmallRye or the registry
+     * throws; the caller is what puts the task's source on it.
+     */
+    private TaskDefinition<?> mapTaskDefinition(
+            NodeId nodeId,
+            String source,
+            SmallRyeConfig mainConfig,
+            PluginRegistry pluginRegistry) {
+        PrefixedConfigSource taskSource =
+                new PrefixedConfigSource(
+                        mainConfig, MultiFileYamlConfigSource.taskKeyPrefix(nodeId));
 
         // 1. Read only the target field first.
-        SmallRyeConfig targetOnlyConfig =
-                new SmallRyeConfigBuilder()
-                        .withSources(new PrefixedConfigSource(mainConfig, prefix))
-                        .withMapping(TaskTargetOnly.class)
-                        .withValidateUnknown(false)
-                        .build();
-
-        TaskTargetOnly targetOnly = targetOnlyConfig.getConfigMapping(TaskTargetOnly.class);
-        String targetId = targetOnly.target();
-
-        // 2. Look up the target's type.
-        String type = mainConfig.getValue("target." + targetId + ".type", String.class);
-        if (type == null) {
-            throw new ConfigurationException(
-                    "Target type not found for target: "
-                            + targetId
-                            + " in task: "
-                            + nodeId.value());
+        String targetId = taskSource.getValue("target");
+        if (targetId == null || targetId.isEmpty()) {
+            throw new ConfigurationException("The " + source + " has no target");
         }
+
+        // 2. Look up the target's type. A required read, so that a type that is missing or
+        // cannot be resolved says which.
+        String type = mainConfig.getValue("target." + targetId + ".type", String.class);
 
         // 3. Resolve the plugin.
         MigraphePlugin<?> plugin = pluginRegistry.getRequiredPlugin(type);
@@ -467,25 +515,11 @@ public class ConfigLoader {
         // 4. Map onto the plugin's TaskDefinition class.
         SmallRyeConfig taskConfig =
                 new SmallRyeConfigBuilder()
-                        .withSources(new PrefixedConfigSource(mainConfig, prefix))
+                        .withSources(taskSource)
                         .withMapping(plugin.taskDefinitionClass())
                         .withValidateUnknown(false)
                         .build();
 
         return taskConfig.getConfigMapping(plugin.taskDefinitionClass());
-    }
-
-    /**
-     * Minimal {@code @ConfigMapping} used to read only a task's {@code target} field, so the full
-     * plugin-specific mapping can be selected before the task's keys are mapped a second time.
-     */
-    @ConfigMapping(prefix = "")
-    interface TaskTargetOnly {
-        /**
-         * The id of the target this task runs against.
-         *
-         * @return the target id
-         */
-        String target();
     }
 }
