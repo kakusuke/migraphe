@@ -425,7 +425,7 @@ up: !raw |
   $$ LANGUAGE sql;
 ```
 
-`!raw` works on any scalar value, including a list element, in any of the files above. 
+`!raw` works on any scalar value, including a list element, in any of the files above. A value given with `-D` or an environment variable is not YAML; escape `$` there as `\$`.
 
 **Overriding a task from an overlay.** An overlay can set any key of a task under `task:`, keyed by the task's id (its path under `tasks/` without `.yaml`):
 
@@ -436,7 +436,7 @@ task:
     name: Seed users (dev)
 ```
 
-An id that holds a dot must be quoted (`"db1/v1.2":`). An id with no file under `tasks/` defines a task of that id, so an overlay can add a task; a mistyped id therefore shows up as a task with missing fields, which both `validate` and the load report. `validate` checks the configuration as it resolves, with the overlay given by `--env` applied. A value given with `-D` or an environment variable is not YAML; escape `$` there as `\$`.
+An id that holds a dot must be quoted (`"db1/v1.2":`). An id with no file under `tasks/` defines a task of that id, so an overlay can add a task; a mistyped id therefore shows up as a task with missing fields, which both `validate` and the load report. `validate` checks the configuration as it resolves, with the overlay given by `--env` (and, in Gradle, the extension's `variables`) applied. A task or target that no file declares is reported by its id rather than a file name.
 
 **What changing a value means.** A task is compared with the history as it resolves under the configuration you run with. Changing a value that reaches a task's text — a variable, an overlay, a rotated password referenced from SQL — makes that task show `[!]` in `status`, because what would run now differs from what was applied. Resolve it with [`amend`](#recording-definitions-as-applied-amend) or `rebuild` as for any edit. Two overlays that point at the same database and resolve a task differently will each show `[!]` for what the other applied.
 

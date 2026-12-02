@@ -2,6 +2,20 @@
 
 Claude session records. Newest entries first. This is the only place session records live — [CLAUDE.md](../CLAUDE.md) holds norms, not history.
 
+### 2026-12-02 (Session 85)
+
+**PR #98 のコードレビューで挙がった 7 件をすべて直した。どれも「`validate` はロードと同じ解決で検査する」が成り立っていなかったケース。** あわせてマージ済みの PR #97 を取り込んだ（Session 84 の追記を参照）。
+
+- **Gradle の `migrapheValidate` が拡張の `variables` を使っていなかった**。値を展開するようになったので、ロードでは解決できる `${var}` を「展開できない」と報告していた。`ConfigValidator.validate` が variables を受け取り、Gradle タスクが渡す。
+- **target をファイルからしか見つけていなかった**。overlay だけで定義した target を指す task が「Target not found」になり、その target の `type` の誤りは見逃していた。ロードと同じ `ConfigLoader.extractTargetIds` を使う。
+- **自己参照の `${a}` で `validate` が例外で止まっていた**。SmallRye は自己参照を `getConfigValue` からでも `IllegalArgumentException`（SRCFG00025）で投げる。task と target の `type` の読み取りで `RuntimeException` を拾う。tidy-notes に罠として記録した。
+- **ファイルのない task・target のエラーが、存在しないファイル名を示していた**。ロードと同じく id で示す（`task <id> (no task file; defined by task.* keys)`）。ロード側のこの表示は、マージ時に足したまま未テストだったので、特性テストで固定した（変異を入れて落ちることを確認）。
+- **壊れた `task.*` キーが 1 つあると、他の task の検査がすべて止まっていた**。そのキーだけ報告して飛ばす。ロードは従来どおり最初の 1 つで止まる。
+- **overlay の project 値の型違い（`max-parallelism: abc`）で `validate` が例外で止まっていた**。報告して終える。
+- **CLI の `validate` が、ファイルに結び付かないエラーを表示していなかった**（監査で発見）。エラーをキーワードで各欄に振り分けており、上の 3 種はどの欄にも入らず「すべて OK、でも N 件のエラーで失敗」と出ていた。どの欄にも入らなかったエラーを最後に「Checking other configuration...」としてまとめて出す。
+- 英語版ユーザーガイドで `!raw` の段落から外れていた「`-D` の値は `\$` でエスケープ」の一文を元に戻した。
+- Tests: core・cli・gradle-plugin 100% passing。TDD 9 サイクル（うち 1 つは宣言した特性テスト）、すべて cycle-verifier で closed。
+
 ### 2026-11-13 (Session 84)
 
 **決定 37 の残りを片付けた。`validate` を解決済みの設定の上に作り直し、task を `task.*` キーから見つけるようにした。** PR #97 に積む PR。
