@@ -2,6 +2,14 @@
 
 Claude session records. Newest entries first. This is the only place session records live — [CLAUDE.md](../CLAUDE.md) holds norms, not history.
 
+### 2026-12-03 (Session 88)
+
+**`validate` の CLI 表示で、エラーを欄に振り分ける根拠を本文の文字列から種類に替えた。PR #99（`enabled:`）のマージ後、ユーザーの依頼で別 PR として進めた。**
+
+- **core**: `ConfigValidator.Problem` に `Kind`（PROJECT / ENVIRONMENT / TARGET / TASK / DEPENDENCY / CYCLE / OTHER）を持たせ、エラーを見つけた場所で付ける。割り当ては、それまで文字列で振り分けていた先と一致させた。
+- **CLI**: `ValidateCommand` は `Kind` ごとに欄へ出す。`startsWith` / `contains` の判定、最初に一致した欄が取る仕組み、migraphe.yaml が無いときの `"not found"` 判定をなくした。これで、ユーザーが書いた値に `: Dependency '` を含むタスクのエラーも tasks 欄に出る（以前は dependencies 欄）。
+- **記録**: ARCHITECTURE.md の CLI 表示の段落と、tidy-notes の罠の節を「種類で振り分け、文字列に戻さない」に書き換えた。
+
 ### 2026-12-02 (Session 87)
 
 **PR #98 のマージ後に PR #99（`enabled:`）のコンフリクトを解消し、コードレビューの指摘を直した。方針の分かれる点はユーザーに 1 つずつ確認して決めた。**

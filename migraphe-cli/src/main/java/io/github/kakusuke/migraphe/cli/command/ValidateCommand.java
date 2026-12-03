@@ -8,16 +8,15 @@ import io.github.kakusuke.migraphe.cli.resolver.PluginConfigParseResult;
 import io.github.kakusuke.migraphe.cli.resolver.PluginConfigPreParser;
 import io.github.kakusuke.migraphe.cli.util.AnsiColor;
 import io.github.kakusuke.migraphe.core.config.ConfigValidator;
+import io.github.kakusuke.migraphe.core.config.ConfigValidator.Kind;
 import io.github.kakusuke.migraphe.core.config.ConfigValidator.ValidationOutput;
 import io.github.kakusuke.migraphe.core.plugin.PluginRegistry;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Optional;
-import java.util.function.Predicate;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -28,9 +27,6 @@ import org.jspecify.annotations.Nullable;
  * them as grouped per-step results. Exits with {@code 0} only when all checks pass.
  */
 public class ValidateCommand implements Command {
-
-    /** What every dependency error holds right after its task's source. */
-    private static final String DEPENDENCY_ERROR = ": Dependency '";
 
     private final Path baseDir;
     private final PluginRegistry pluginRegistry;
@@ -136,26 +132,18 @@ public class ValidateCommand implements Command {
     }
 
     private void displayCheckResults(ValidationOutput result) {
-        List<String> errors = result.errors();
-        List<Integer> unclaimed = new ArrayList<>();
-        for (int i = 0; i < errors.size(); i++) {
-            unclaimed.add(i);
-        }
-
         // 1. Project configuration
-        List<String> projectErrors =
-                claim(result, unclaimed, message -> message.startsWith("migraphe.yaml"));
+        List<String> projectErrors = errorsOf(result, Kind.PROJECT);
         printCheckResult(
                 "Checking project configuration...", projectErrors.isEmpty(), projectErrors);
 
         // Early exit when migraphe.yaml is missing.
-        if (!projectErrors.isEmpty() && errors.stream().anyMatch(e -> e.contains("not found"))) {
+        if (!projectErrors.isEmpty()) {
             return;
         }
 
         // 1b. Environment overlays: the requested one, or every overlay that has errors.
-        List<String> envErrors =
-                claim(result, unclaimed, message -> message.startsWith("environments/"));
+        List<String> envErrors = errorsOf(result, Kind.ENVIRONMENT);
         if (envName != null) {
             printCheckResult(
                     "Checking environment overlay (" + envName + ")...",
@@ -166,63 +154,43 @@ public class ValidateCommand implements Command {
         }
 
         // 2. Targets
-        List<String> targetErrors =
-                claim(
-                        result,
-                        unclaimed,
-                        message -> message.startsWith("targets/") || message.startsWith("target "));
+        List<String> targetErrors = errorsOf(result, Kind.TARGET);
         printCheckResult(
                 "Checking targets (" + result.targetCount() + ")...",
                 targetErrors.isEmpty(),
                 targetErrors);
 
         // 3. Tasks
-        List<String> taskFileErrors =
-                claim(
-                        result,
-                        unclaimed,
-                        message ->
-                                (message.startsWith("tasks/") || message.startsWith("task "))
-                                        && !message.contains(DEPENDENCY_ERROR));
+        List<String> taskFileErrors = errorsOf(result, Kind.TASK);
         printCheckResult(
                 "Checking tasks (" + result.taskCount() + ")...",
                 taskFileErrors.isEmpty(),
                 taskFileErrors);
 
         // 4. Dependencies
-        List<String> depErrors =
-                claim(result, unclaimed, message -> message.contains(DEPENDENCY_ERROR));
+        List<String> depErrors = errorsOf(result, Kind.DEPENDENCY);
         printCheckResult("Checking dependencies...", depErrors.isEmpty(), depErrors);
 
         // 5. Graph structure
-        List<String> cycleErrors =
-                claim(result, unclaimed, message -> message.contains("Circular"));
+        List<String> cycleErrors = errorsOf(result, Kind.CYCLE);
         printCheckResult("Checking graph structure...", cycleErrors.isEmpty(), cycleErrors);
 
-        // 6. Whatever no check above claimed: an error not tied to a file, such as a task or
-        // target only configuration keys define, still has to be shown.
-        List<String> otherErrors = claim(result, unclaimed, message -> true);
+        // 6. Errors not tied to one target or task, such as a key that names no task field.
+        List<String> otherErrors = errorsOf(result, Kind.OTHER);
         if (!otherErrors.isEmpty()) {
             printCheckResult("Checking other configuration...", false, otherErrors);
         }
     }
 
-    /**
-     * Takes, out of the errors no section has claimed yet, those whose text — without the
-     * configurations it occurs under — {@code belongs} accepts, and returns them as shown. Each
-     * error is thereby listed under one section only.
-     */
-    private static List<String> claim(
-            ValidationOutput result, List<Integer> unclaimed, Predicate<String> belongs) {
-        List<String> claimed = new ArrayList<>();
-        for (Iterator<Integer> it = unclaimed.iterator(); it.hasNext(); ) {
-            int i = it.next();
-            if (belongs.test(result.problems().get(i).message())) {
-                claimed.add(result.errors().get(i));
-                it.remove();
+    /** The errors of one kind, as shown. */
+    private static List<String> errorsOf(ValidationOutput result, Kind kind) {
+        List<String> errors = new ArrayList<>();
+        for (int i = 0; i < result.problems().size(); i++) {
+            if (result.problems().get(i).kind() == kind) {
+                errors.add(result.errors().get(i));
             }
         }
-        return claimed;
+        return errors;
     }
 
     private void printCheckResult(String label, boolean success, List<String> errors) {

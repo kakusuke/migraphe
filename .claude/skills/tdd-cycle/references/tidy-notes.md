@@ -819,18 +819,13 @@ Counting `/**` against `*/` does not catch it — the delimiters still balance. 
 The same slip in reverse — deleting a method and leaving its doc behind — has happened too; the
 orphan then attaches itself to whatever follows.
 
-## `ValidateCommand`'s sections match a directory name at the start of the text
+## `ValidateCommand`'s sections come from `ConfigValidator.Kind`, never from the text
 
-Each error goes to the first section whose predicate accepts its text, so a predicate that matches
-too much takes errors from the sections after it. Tasks and targets are scanned recursively, so
-`tasks/environments/seed.yaml` and `tasks/targets/seed.yaml` are real task files. A path predicate
-written as `contains("environments/")` steals the first, and it did. The same
-happened with `contains("targets/")`, which took a missing dependency of `tasks/targets/a.yaml` away
-from the dependencies section. A word is no safer: `contains("migraphe.yaml")` and
-`contains("Dependency")` took the errors of task files named
-`migraphe.yaml` or `add_Dependency_Circular.yaml`. Match each section on the shape of its own
-errors — a directory with `startsWith`, a dependency error on `": Dependency '"` — and do not
-"simplify" one back to a bare `contains`.
+Each section lists the problems of one `Kind`, which `ConfigValidator` assigns where it finds the
+error. Routing by the message text was tried and kept breaking: tasks and targets are scanned
+recursively, so `tasks/environments/seed.yaml` is a task file, and a task id or a user-written value
+can hold any word — `migraphe.yaml`, `Circular`, `: Dependency '`. Do not "simplify" a section back
+to a `startsWith` or `contains` on the message, and give a new error its `Kind` where it is reported.
 
 ## Small wins worth remembering
 
