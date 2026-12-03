@@ -743,6 +743,9 @@ class ConfigValidatorTest {
                 .containsExactly(
                         "tasks/test-db/report.yaml: Dependency 'test-db/seed' is disabled"
                                 + " (enabled: is false)");
+        assertThat(result.problems())
+                .extracting(ConfigValidator.Problem::kind)
+                .containsExactly(ConfigValidator.Kind.DEPENDENCY);
     }
 
     @Test
@@ -801,6 +804,9 @@ class ConfigValidatorTest {
                 .containsExactly(
                         "tasks/test-db/seed.yaml: enabled: of task test-db/seed must be true or"
                                 + " false, but is: ture");
+        assertThat(result.problems())
+                .extracting(ConfigValidator.Problem::kind)
+                .containsExactly(ConfigValidator.Kind.TASK);
     }
 
     @Test
@@ -905,6 +911,9 @@ class ConfigValidatorTest {
                         "tasks/test-db/report.yaml: Dependency 'test-db/seed' declares enabled:"
                                 + " and this task does not; declare enabled: here too, or drop"
                                 + " the dependency");
+        assertThat(result.problems())
+                .extracting(ConfigValidator.Problem::kind)
+                .containsExactly(ConfigValidator.Kind.DEPENDENCY);
     }
 
     @Test
@@ -1186,6 +1195,9 @@ class ConfigValidatorTest {
 
         // Then
         assertThat(result.errors()).anyMatch(e -> e.contains("execution.max-parallelism"));
+        assertThat(result.problems())
+                .extracting(ConfigValidator.Problem::kind)
+                .containsOnly(ConfigValidator.Kind.OTHER);
     }
 
     @Test
