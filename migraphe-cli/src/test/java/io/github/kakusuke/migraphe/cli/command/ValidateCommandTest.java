@@ -367,6 +367,39 @@ class ValidateCommandTest {
                                 + "  × tasks/test-db/002_broken.yaml:");
     }
 
+    @Test
+    void shouldListEachErrorOnlyUnderItsOwnSection() throws IOException {
+        createValidProject(tempDir);
+        Path environmentsDir = tempDir.resolve("environments");
+        Files.createDirectories(environmentsDir);
+        Files.writeString(
+                environmentsDir.resolve("Circular.yaml"),
+                """
+                task:
+                  test-db/003_seed:
+                    name: Seed
+                """);
+        Path nestedTasksDir = tempDir.resolve("tasks").resolve("targets");
+        Files.createDirectories(nestedTasksDir);
+        Files.writeString(
+                nestedTasksDir.resolve("seed.yaml"),
+                """
+                name: Seed
+                target: missing-db
+                up: INSERT INTO users VALUES (1);
+                down: DELETE FROM users;
+                """);
+        ValidateCommand command = new ValidateCommand(tempDir, pluginRegistry, null, false);
+
+        command.execute();
+
+        String newline = System.lineSeparator();
+        assertThat(outputStream.toString(StandardCharsets.UTF_8))
+                .contains("Checking targets (1)... OK" + newline)
+                .contains("Checking tasks (3)... FAIL" + newline)
+                .contains("Checking graph structure... OK" + newline);
+    }
+
     private void createValidProject(Path baseDir) throws IOException {
         String projectYaml =
                 """
