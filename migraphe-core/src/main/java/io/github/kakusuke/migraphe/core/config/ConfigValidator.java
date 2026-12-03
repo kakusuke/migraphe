@@ -284,10 +284,6 @@ public class ConfigValidator {
             if (enabled != null) {
                 conditionalTasks.add(taskId);
             }
-            if (Boolean.FALSE.equals(enabled)) {
-                disabledTasks.add(taskId);
-                continue;
-            }
             PrefixedConfigSource task;
             try {
                 task =
@@ -298,10 +294,11 @@ public class ConfigValidator {
                 continue;
             }
             List<String> taskErrors = validateTask(task, taskSource, validTargetIds, targetTypes);
-            if (taskErrors.isEmpty()) {
+            errors.addAll(taskErrors);
+            if (Boolean.FALSE.equals(enabled)) {
+                disabledTasks.add(taskId);
+            } else if (taskErrors.isEmpty()) {
                 validTasks.put(taskId, extractTaskInfo(task));
-            } else {
-                errors.addAll(taskErrors);
             }
         }
 

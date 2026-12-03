@@ -709,15 +709,14 @@ class ConfigValidatorTest {
 
     @Test
     void shouldReportADependencyOnADisabledTaskAsDisabled() throws IOException {
-        // Given: 有効なタスクが、無効なタスクに依存する（無効なタスクはこの設定には存在しない
-        // ので、その target が無いことは問わない）
+        // Given: 有効なタスクが、無効なタスクに依存する
         createValidProject(tempDir);
         Path tasksDir = tempDir.resolve("tasks").resolve("test-db");
         Files.writeString(
                 tasksDir.resolve("seed.yaml"),
                 """
                 name: Seed
-                target: missing-db
+                target: test-db
                 enabled: false
                 up: SELECT 1;
                 down: SELECT 1;
@@ -766,6 +765,27 @@ class ConfigValidatorTest {
                 .containsExactly(
                         "tasks/test-db/seed.yaml: enabled: of task test-db/seed must be true or"
                                 + " false, but is: ture");
+    }
+
+    @Test
+    void shouldCheckADisabledTaskUnderTheConfigurationThatDisablesIt() throws IOException {
+        createValidProject(tempDir);
+        Path environmentsDir = tempDir.resolve("environments");
+        Files.createDirectories(environmentsDir);
+        Files.writeString(
+                environmentsDir.resolve("prod.yaml"),
+                """
+                task:
+                  test-db/sed:
+                    enabled: false
+                """);
+
+        ConfigValidator.ValidationOutput result = validator.validate(tempDir, "prod");
+
+        assertThat(result.errors())
+                .contains(
+                        "task test-db/sed (no task file; defined by task.* keys): Missing"
+                                + " required property 'target'");
     }
 
     @Test
@@ -854,14 +874,14 @@ class ConfigValidatorTest {
     @Test
     void shouldCheckTheBaseConfigurationAndEveryOverlayWhenNoEnvironmentIsGiven()
             throws IOException {
-        // Given: dev でだけ有効になる seed は target が壊れている。report の依存は全構成で未定義
+        // Given: dev でだけ有効になる seed は、dev でだけ target が壊れている。report の依存は全構成で未定義
         createValidProject(tempDir);
         Path tasksDir = tempDir.resolve("tasks").resolve("test-db");
         Files.writeString(
                 tasksDir.resolve("seed.yaml"),
                 """
                 name: Seed
-                target: missing-db
+                target: ${seed.target:test-db}
                 enabled: ${seed.enabled:false}
                 up: SELECT 1;
                 down: SELECT 1;
@@ -878,7 +898,9 @@ class ConfigValidatorTest {
                 """);
         Path environmentsDir = tempDir.resolve("environments");
         Files.createDirectories(environmentsDir);
-        Files.writeString(environmentsDir.resolve("dev.yaml"), "seed:\n  enabled: true\n");
+        Files.writeString(
+                environmentsDir.resolve("dev.yaml"),
+                "seed:\n  enabled: true\n  target: missing-db\n");
         Files.writeString(environmentsDir.resolve("prod.yaml"), "seed:\n  enabled: false\n");
 
         // When
@@ -900,7 +922,7 @@ class ConfigValidatorTest {
                 tasksDir.resolve("seed.yaml"),
                 """
                 name: Seed
-                target: missing-db
+                target: ${seed.target:test-db}
                 enabled: ${seed.enabled:false}
                 up: SELECT 1;
                 down: SELECT 1;
@@ -917,7 +939,9 @@ class ConfigValidatorTest {
                 """);
         Path environmentsDir = tempDir.resolve("environments");
         Files.createDirectories(environmentsDir);
-        Files.writeString(environmentsDir.resolve("dev.yaml"), "seed:\n  enabled: true\n");
+        Files.writeString(
+                environmentsDir.resolve("dev.yaml"),
+                "seed:\n  enabled: true\n  target: missing-db\n");
         Files.writeString(environmentsDir.resolve("prod.yaml"), "seed:\n  enabled: false\n");
 
         ConfigValidator.ValidationOutput result = validator.validate(tempDir);
