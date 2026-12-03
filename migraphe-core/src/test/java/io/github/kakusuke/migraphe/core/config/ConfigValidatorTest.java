@@ -746,6 +746,40 @@ class ConfigValidatorTest {
     }
 
     @Test
+    void shouldReportADependencyOnADisabledTaskWhoseValuesCannotBeResolvedAsDisabled()
+            throws IOException {
+        createValidProject(tempDir);
+        Path tasksDir = tempDir.resolve("tasks").resolve("test-db");
+        Files.writeString(
+                tasksDir.resolve("seed.yaml"),
+                """
+                name: Seed
+                target: test-db
+                enabled: false
+                up: ${undefined}
+                down: SELECT 1;
+                """);
+        Files.writeString(
+                tasksDir.resolve("report.yaml"),
+                """
+                name: Report
+                target: test-db
+                enabled: true
+                dependencies:
+                  - test-db/seed
+                up: SELECT 1;
+                down: SELECT 1;
+                """);
+
+        ConfigValidator.ValidationOutput result = validator.validate(tempDir);
+
+        assertThat(result.errors())
+                .contains(
+                        "tasks/test-db/report.yaml: Dependency 'test-db/seed' is disabled"
+                                + " (enabled: is false)");
+    }
+
+    @Test
     void shouldReportAnEnabledValueThatIsNotABoolean() throws IOException {
         // Given: enabled: の値が true/false 以外
         createValidProject(tempDir);
