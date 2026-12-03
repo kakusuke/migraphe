@@ -6,6 +6,7 @@ import io.github.kakusuke.migraphe.core.plugin.PluginRegistry;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Locale;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -332,8 +333,10 @@ class ConfigValidatorTest {
                     type: not-a-registered-plugin
                 """);
 
-        // 対照群: --env なしならベースの type: postgresql で妥当
-        assertThat(validator.validate(tempDir).isValid()).isTrue();
+        // 対照群: ベースの type: postgresql は妥当で、エラーはオーバーレイの下でだけ出る
+        assertThat(validator.validate(tempDir).errors())
+                .isNotEmpty()
+                .allMatch(e -> e.startsWith("[env: production] "));
 
         // When: オーバーレイ適用時は実際に使われる型を検証する
         ConfigValidator.ValidationOutput result = validator.validate(tempDir, "production");
@@ -480,6 +483,35 @@ class ConfigValidatorTest {
         // Then
         assertThat(result.errors())
                 .anyMatch(e -> e.startsWith("tasks/test-db/001_create_users.yaml: "));
+    }
+
+    @Test
+    void shouldReportASelfReferencingEnabledOnce() throws IOException {
+        createValidProject(tempDir);
+        Files.writeString(
+                tempDir.resolve("migraphe.yaml"),
+                """
+                project:
+                  name: test-project
+                history:
+                  target: test-db
+                loop: ${loop}
+                """);
+        Files.writeString(
+                tempDir.resolve("tasks").resolve("test-db").resolve("002_seed.yaml"),
+                """
+                name: Seed
+                target: test-db
+                enabled: ${loop}
+                up: INSERT INTO users DEFAULT VALUES;
+                down: DELETE FROM users;
+                """);
+
+        ConfigValidator.ValidationOutput result = validator.validate(tempDir);
+
+        assertThat(result.errors())
+                .filteredOn(e -> e.startsWith("tasks/test-db/002_seed.yaml: "))
+                .hasSize(1);
     }
 
     @Test
@@ -678,6 +710,297 @@ class ConfigValidatorTest {
     }
 
     @Test
+    void shouldReportADependencyOnADisabledTaskAsDisabled() throws IOException {
+        // Given: 有効なタスクが、無効なタスクに依存する
+        createValidProject(tempDir);
+        Path tasksDir = tempDir.resolve("tasks").resolve("test-db");
+        Files.writeString(
+                tasksDir.resolve("seed.yaml"),
+                """
+                name: Seed
+                target: test-db
+                enabled: false
+                up: SELECT 1;
+                down: SELECT 1;
+                """);
+        Files.writeString(
+                tasksDir.resolve("report.yaml"),
+                """
+                name: Report
+                target: test-db
+                enabled: true
+                dependencies:
+                  - test-db/seed
+                up: SELECT 1;
+                down: SELECT 1;
+                """);
+
+        // When
+        ConfigValidator.ValidationOutput result = validator.validate(tempDir);
+
+        // Then
+        assertThat(result.errors())
+                .containsExactly(
+                        "tasks/test-db/report.yaml: Dependency 'test-db/seed' is disabled"
+                                + " (enabled: is false)");
+    }
+
+    @Test
+    void shouldReportADependencyOnADisabledTaskWhoseValuesCannotBeResolvedAsDisabled()
+            throws IOException {
+        createValidProject(tempDir);
+        Path tasksDir = tempDir.resolve("tasks").resolve("test-db");
+        Files.writeString(
+                tasksDir.resolve("seed.yaml"),
+                """
+                name: Seed
+                target: test-db
+                enabled: false
+                up: ${undefined}
+                down: SELECT 1;
+                """);
+        Files.writeString(
+                tasksDir.resolve("report.yaml"),
+                """
+                name: Report
+                target: test-db
+                enabled: true
+                dependencies:
+                  - test-db/seed
+                up: SELECT 1;
+                down: SELECT 1;
+                """);
+
+        ConfigValidator.ValidationOutput result = validator.validate(tempDir);
+
+        assertThat(result.errors())
+                .contains(
+                        "tasks/test-db/report.yaml: Dependency 'test-db/seed' is disabled"
+                                + " (enabled: is false)");
+    }
+
+    @Test
+    void shouldReportAnEnabledValueThatIsNotABoolean() throws IOException {
+        // Given: enabled: の値が true/false 以外
+        createValidProject(tempDir);
+        Files.writeString(
+                tempDir.resolve("tasks").resolve("test-db").resolve("seed.yaml"),
+                """
+                name: Seed
+                target: test-db
+                enabled: ture
+                up: SELECT 1;
+                down: SELECT 1;
+                """);
+
+        // When
+        ConfigValidator.ValidationOutput result = validator.validate(tempDir);
+
+        // Then
+        assertThat(result.errors())
+                .containsExactly(
+                        "tasks/test-db/seed.yaml: enabled: of task test-db/seed must be true or"
+                                + " false, but is: ture");
+    }
+
+    @Test
+    void shouldCheckADisabledTaskUnderTheConfigurationThatDisablesIt() throws IOException {
+        createValidProject(tempDir);
+        Path environmentsDir = tempDir.resolve("environments");
+        Files.createDirectories(environmentsDir);
+        Files.writeString(
+                environmentsDir.resolve("prod.yaml"),
+                """
+                task:
+                  test-db/sed:
+                    enabled: false
+                """);
+
+        ConfigValidator.ValidationOutput result = validator.validate(tempDir, "prod");
+
+        assertThat(result.errors())
+                .contains(
+                        "task test-db/sed (no task file; defined by task.* keys): Missing"
+                                + " required property 'target'");
+    }
+
+    @Test
+    void shouldTreatATaskWithAnInvalidEnabledAsDeclaringIt() throws IOException {
+        createValidProject(tempDir);
+        Path tasksDir = tempDir.resolve("tasks").resolve("test-db");
+        Files.writeString(
+                tasksDir.resolve("seed.yaml"),
+                """
+                name: Seed
+                target: test-db
+                enabled: true
+                up: SELECT 1;
+                down: SELECT 1;
+                """);
+        Files.writeString(
+                tasksDir.resolve("more_seed.yaml"),
+                """
+                name: More seed
+                target: test-db
+                enabled: ture
+                dependencies:
+                  - test-db/seed
+                up: SELECT 1;
+                down: SELECT 1;
+                """);
+
+        ConfigValidator.ValidationOutput result = validator.validate(tempDir);
+
+        assertThat(result.errors())
+                .singleElement()
+                .satisfies(
+                        e ->
+                                assertThat(e)
+                                        .startsWith("tasks/test-db/more_seed.yaml: ")
+                                        .contains("ture"));
+    }
+
+    @Test
+    void shouldReportATaskWithoutEnabledThatDependsOnOneWithIt() throws IOException {
+        // Given: enabled: を宣言しないタスクが、宣言するタスク（値は true）に依存する
+        createValidProject(tempDir);
+        Path tasksDir = tempDir.resolve("tasks").resolve("test-db");
+        Files.writeString(
+                tasksDir.resolve("seed.yaml"),
+                """
+                name: Seed
+                target: test-db
+                enabled: true
+                up: SELECT 1;
+                down: SELECT 1;
+                """);
+        Files.writeString(
+                tasksDir.resolve("report.yaml"),
+                """
+                name: Report
+                target: test-db
+                dependencies:
+                  - test-db/seed
+                up: SELECT 1;
+                down: SELECT 1;
+                """);
+        Files.writeString(
+                tasksDir.resolve("more_seed.yaml"),
+                """
+                name: More seed
+                target: test-db
+                enabled: true
+                dependencies:
+                  - test-db/seed
+                up: SELECT 1;
+                down: SELECT 1;
+                """);
+
+        // When
+        ConfigValidator.ValidationOutput result = validator.validate(tempDir);
+
+        // Then: enabled: を宣言したタスク同士の依存は問わない
+        assertThat(result.errors())
+                .containsExactly(
+                        "tasks/test-db/report.yaml: Dependency 'test-db/seed' declares enabled:"
+                                + " and this task does not; declare enabled: here too, or drop"
+                                + " the dependency");
+    }
+
+    @Test
+    void shouldCheckTheBaseConfigurationAndEveryOverlayWhenNoEnvironmentIsGiven()
+            throws IOException {
+        // Given: dev でだけ有効になる seed は、dev でだけ target が壊れている。report の依存は全構成で未定義
+        createValidProject(tempDir);
+        Path tasksDir = tempDir.resolve("tasks").resolve("test-db");
+        Files.writeString(
+                tasksDir.resolve("seed.yaml"),
+                """
+                name: Seed
+                target: ${seed.target:test-db}
+                enabled: ${seed.enabled:false}
+                up: SELECT 1;
+                down: SELECT 1;
+                """);
+        Files.writeString(
+                tasksDir.resolve("report.yaml"),
+                """
+                name: Report
+                target: test-db
+                dependencies:
+                  - test-db/nothing
+                up: SELECT 1;
+                down: SELECT 1;
+                """);
+        Path environmentsDir = tempDir.resolve("environments");
+        Files.createDirectories(environmentsDir);
+        Files.writeString(
+                environmentsDir.resolve("dev.yaml"),
+                "seed:\n  enabled: true\n  target: missing-db\n");
+        Files.writeString(environmentsDir.resolve("prod.yaml"), "seed:\n  enabled: false\n");
+
+        // When
+        ConfigValidator.ValidationOutput result = validator.validate(tempDir);
+
+        // Then: 全構成で同じエラーは1行にまとめ、dev でだけ出るエラーは dev として出る
+        assertThat(result.errors())
+                .containsExactly(
+                        "[base, env: dev, env: prod] tasks/test-db/report.yaml: Dependency"
+                                + " 'test-db/nothing' not found",
+                        "[env: dev] tasks/test-db/seed.yaml: Target 'missing-db' not found");
+    }
+
+    @Test
+    void shouldKeepEachErrorApartFromTheConfigurationsItOccursUnder() throws IOException {
+        createValidProject(tempDir);
+        Path tasksDir = tempDir.resolve("tasks").resolve("test-db");
+        Files.writeString(
+                tasksDir.resolve("seed.yaml"),
+                """
+                name: Seed
+                target: ${seed.target:test-db}
+                enabled: ${seed.enabled:false}
+                up: SELECT 1;
+                down: SELECT 1;
+                """);
+        Files.writeString(
+                tasksDir.resolve("report.yaml"),
+                """
+                name: Report
+                target: test-db
+                dependencies:
+                  - test-db/nothing
+                up: SELECT 1;
+                down: SELECT 1;
+                """);
+        Path environmentsDir = tempDir.resolve("environments");
+        Files.createDirectories(environmentsDir);
+        Files.writeString(
+                environmentsDir.resolve("dev.yaml"),
+                "seed:\n  enabled: true\n  target: missing-db\n");
+        Files.writeString(environmentsDir.resolve("prod.yaml"), "seed:\n  enabled: false\n");
+
+        ConfigValidator.ValidationOutput result = validator.validate(tempDir);
+
+        assertThat(result.problems())
+                .containsExactly(
+                        new ConfigValidator.Problem(
+                                "tasks/test-db/report.yaml: Dependency 'test-db/nothing' not found",
+                                List.of("base", "env: dev", "env: prod")),
+                        new ConfigValidator.Problem(
+                                "tasks/test-db/seed.yaml: Target 'missing-db' not found",
+                                List.of("env: dev")));
+        assertThat(validator.validate(tempDir, "dev").problems())
+                .containsExactly(
+                        new ConfigValidator.Problem(
+                                "tasks/test-db/seed.yaml: Target 'missing-db' not found",
+                                List.of()),
+                        new ConfigValidator.Problem(
+                                "tasks/test-db/report.yaml: Dependency 'test-db/nothing' not found",
+                                List.of()));
+    }
+
+    @Test
     void shouldReportADottedTaskKeyThatNamesNoField() throws IOException {
         createValidProject(tempDir);
         Path environmentsDir = tempDir.resolve("environments");
@@ -807,6 +1130,52 @@ class ConfigValidatorTest {
                         "targets/blank-db.yaml: Missing required property 'type'",
                         "tasks/test-db/002_blank.yaml: Missing required property 'name'",
                         "tasks/test-db/002_blank.yaml: Missing required property 'target'");
+    }
+
+    @Test
+    void shouldCountEveryIdCheckedUnderAnyConfigurationWhenEveryOverlayIsChecked()
+            throws IOException {
+        createValidProject(tempDir);
+        Path environmentsDir = tempDir.resolve("environments");
+        Files.createDirectories(environmentsDir);
+        Files.writeString(
+                environmentsDir.resolve("dev.yaml"),
+                """
+                target:
+                  dev-db:
+                    type: postgresql
+                    jdbc_url: jdbc:postgresql://localhost:5432/dev
+                    username: dev
+                    password: dev
+                task:
+                  test-db/002_seed:
+                    name: Seed users
+                    target: dev-db
+                    up: INSERT INTO users DEFAULT VALUES;
+                    down: DELETE FROM users;
+                """);
+        Files.writeString(
+                environmentsDir.resolve("prod.yaml"),
+                """
+                target:
+                  prod-db:
+                    type: postgresql
+                    jdbc_url: jdbc:postgresql://localhost:5432/prod
+                    username: prod
+                    password: prod
+                task:
+                  test-db/003_audit:
+                    name: Audit users
+                    target: prod-db
+                    up: CREATE TABLE audit (id SERIAL PRIMARY KEY);
+                    down: DROP TABLE audit;
+                """);
+
+        ConfigValidator.ValidationOutput result = validator.validate(tempDir);
+
+        assertThat(result.errors()).isEmpty();
+        assertThat(result.targetCount()).isEqualTo(3);
+        assertThat(result.taskCount()).isEqualTo(3);
     }
 
     private void createValidProject(Path baseDir) throws IOException {

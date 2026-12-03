@@ -5,12 +5,12 @@ import io.github.kakusuke.migraphe.api.graph.MigrationGraphView;
 import io.github.kakusuke.migraphe.api.graph.MigrationNode;
 import io.github.kakusuke.migraphe.api.graph.NodeId;
 import io.github.kakusuke.migraphe.api.task.RollbackPayloadProvider;
-import io.github.kakusuke.migraphe.core.common.ValidationResult;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.*;
 import java.util.HexFormat;
+import java.util.function.Predicate;
 
 /**
  * A directed acyclic graph (DAG) of migration nodes.
@@ -25,18 +25,43 @@ import java.util.HexFormat;
  * #addNode(MigrationNode)}, or built in one shot from a node list with {@link #fromNodesUp(List)}
  * (forward dependency edges) or {@link #fromNodesDown(List)} (reversed edges, for rollback).
  * Structural integrity — the absence of cycles and of dangling dependency references — is not
- * enforced on mutation; call {@link #validate()} (or {@link #hasCycle()}) before planning
- * execution.
+ * enforced on mutation; call {@link #hasCycle()} and {@link #unresolvedDependencies()} before
+ * planning execution.
  *
  * <p>Instances are not thread-safe.
  */
 public final class MigrationGraph implements MigrationGraphView {
     private final Map<NodeId, MigrationNode> nodes;
     private final Map<NodeId, Set<NodeId>> adjacencyList; // node -> nodes it depends on
+    private final Set<NodeId> disabled; // tasks whose enabled: resolved to false
+    private final Set<NodeId> conditional; // tasks that declare enabled:
 
     private MigrationGraph() {
         this.nodes = new HashMap<>();
         this.adjacencyList = new HashMap<>();
+        this.disabled = new HashSet<>();
+        this.conditional = new HashSet<>();
+    }
+
+    /**
+     * Records that a task's {@code enabled:} resolved to false.
+     *
+     * <p>A disabled task is not a node of the graph — it is absent from D — but a dependency on it
+     * is told apart from one on nothing by this record.
+     *
+     * @param taskId the disabled task
+     */
+    public void declareDisabled(NodeId taskId) {
+        disabled.add(taskId);
+    }
+
+    /**
+     * Records that a task declares {@code enabled:}, whatever it resolved to.
+     *
+     * @param taskId the task declaring {@code enabled:}
+     */
+    public void declareConditional(NodeId taskId) {
+        conditional.add(taskId);
     }
 
     /**
@@ -44,7 +69,7 @@ public final class MigrationGraph implements MigrationGraphView {
      *
      * <p>The node's declared dependencies are recorded as outgoing edges as-is; whether those
      * dependency targets actually exist in the graph is not checked here but later by {@link
-     * #validate()}.
+     * #unresolvedDependencies()}.
      *
      * @param node the migration node to add; its {@link MigrationNode#id() id} must not already be
      *     present in the graph
@@ -377,9 +402,8 @@ public final class MigrationGraph implements MigrationGraphView {
      * no record of that being a decision — and by then it is too late to ask, because the migration
      * has run. The definition is the only place the question can still be answered.
      *
-     * <p>Deliberately not part of {@link #validate()}: that runs on every load, and a project in
-     * this state must still be able to report its status. A run that would apply something is what
-     * stops.
+     * <p>Deliberately not checked at load, which every command runs: a project in this state must
+     * still be able to report its status. A run that would apply something is what stops.
      *
      * @return the offending node ids, empty when every node declares one or the other
      */
@@ -422,35 +446,6 @@ public final class MigrationGraph implements MigrationGraphView {
     }
 
     /**
-     * Validates the structural integrity of the graph.
-     *
-     * <p>Two conditions are checked: the graph must be acyclic, and every dependency declared by a
-     * node (via {@link MigrationNode#dependencies()}) must reference a node that actually exists in
-     * the graph. The node's own declared dependencies are used as the source of truth here rather
-     * than the adjacency list, because {@link #fromNodesUp(List)}/{@link #fromNodesDown(List)} may
-     * filter the adjacency list down to the supplied node subset.
-     *
-     * @return a {@linkplain ValidationResult#valid() valid} result when no problems are found, or
-     *     an {@linkplain ValidationResult#invalid(List) invalid} result listing each cycle and/or
-     *     dangling dependency reference
-     */
-    public ValidationResult validate() {
-        List<String> errors = new ArrayList<>();
-
-        if (hasCycle()) {
-            errors.add("Graph contains a cycle (circular dependency)");
-        }
-
-        for (Map.Entry<NodeId, Set<NodeId>> entry : unresolvedDependencies().entrySet()) {
-            for (NodeId depId : entry.getValue()) {
-                errors.add("Node " + entry.getKey() + " depends on non-existent node: " + depId);
-            }
-        }
-
-        return errors.isEmpty() ? ValidationResult.valid() : ValidationResult.invalid(errors);
-    }
-
-    /**
      * Returns the declared dependencies that name no node in this graph.
      *
      * <p>A cycle is a defect in the graph: no order satisfies it, so nothing can run. An unresolved
@@ -467,19 +462,66 @@ public final class MigrationGraph implements MigrationGraphView {
      *     declared dependency resolves
      */
     public Map<NodeId, Set<NodeId>> unresolvedDependencies() {
-        Map<NodeId, Set<NodeId>> unresolved = new LinkedHashMap<>();
-        for (MigrationNode node : nodes.values()) {
-            Set<NodeId> missing = new LinkedHashSet<>();
+        return dependenciesNaming(
+                node -> true, depId -> !nodes.containsKey(depId) && !isDisabled(depId));
+    }
+
+    /**
+     * Returns the declared dependencies that name a task whose {@code enabled:} resolved to false.
+     *
+     * <p>Such a task was read and dropped, so the dependency is not missing but disabled — and
+     * applying the task that declares it would build on something this configuration does not have.
+     *
+     * @return each node with disabled dependencies mapped to the ids it names, empty when none
+     */
+    public Map<NodeId, Set<NodeId>> disabledDependencies() {
+        return dependenciesNaming(node -> true, this::isDisabled);
+    }
+
+    /**
+     * Returns the dependencies a task that does not declare {@code enabled:} has on one that does.
+     *
+     * <p>Judged on the declaration, not its value: the dependent exists under every configuration
+     * and the dependency does not, so the dependency breaks wherever the value is false — which is
+     * worth reporting under the configuration where it is true.
+     *
+     * @return each such task mapped to the conditional tasks it names, empty when none
+     */
+    public Map<NodeId, Set<NodeId>> conditionalDependencies() {
+        return dependenciesNaming(node -> !conditional.contains(node.id()), conditional::contains);
+    }
+
+    /**
+     * Collects, for each node {@code from} accepts, the declared dependencies {@code to} accepts.
+     * The nodes come in id order, so a message listing them reads the same on every run.
+     *
+     * <p>Reads {@code node.dependencies()} rather than the adjacency list, for the reason {@link
+     * #unresolvedDependencies()} gives.
+     */
+    private Map<NodeId, Set<NodeId>> dependenciesNaming(
+            Predicate<MigrationNode> from, Predicate<NodeId> to) {
+        Map<NodeId, Set<NodeId>> result = new LinkedHashMap<>();
+        List<MigrationNode> inIdOrder = new ArrayList<>(nodes.values());
+        inIdOrder.sort(Comparator.comparing(node -> node.id().value()));
+        for (MigrationNode node : inIdOrder) {
+            if (!from.test(node)) {
+                continue;
+            }
+            Set<NodeId> named = new LinkedHashSet<>();
             for (NodeId depId : node.dependencies()) {
-                if (!nodes.containsKey(depId)) {
-                    missing.add(depId);
+                if (to.test(depId)) {
+                    named.add(depId);
                 }
             }
-            if (!missing.isEmpty()) {
-                unresolved.put(node.id(), missing);
+            if (!named.isEmpty()) {
+                result.put(node.id(), named);
             }
         }
-        return unresolved;
+        return result;
+    }
+
+    private boolean isDisabled(NodeId taskId) {
+        return disabled.contains(taskId);
     }
 
     /** {@inheritDoc} */

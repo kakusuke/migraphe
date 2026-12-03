@@ -72,7 +72,9 @@ public abstract class AbstractMigrapheTask extends DefaultTask {
      * applied on top of the base configuration.
      *
      * <p>Settable in the {@code migraphe { ... }} block, via {@code -Pmigraphe.env=...}, or with
-     * the {@code --env} command-line option. When absent, only the base configuration is used.
+     * the {@code --env} command-line option. When absent, the other tasks use the base
+     * configuration alone, and {@code migrapheValidate} checks the base configuration and every
+     * overlay.
      *
      * @return the optional environment-name property
      */

@@ -14,8 +14,10 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Predicate;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -26,6 +28,9 @@ import org.jspecify.annotations.Nullable;
  * them as grouped per-step results. Exits with {@code 0} only when all checks pass.
  */
 public class ValidateCommand implements Command {
+
+    /** What every dependency error holds right after its task's source. */
+    private static final String DEPENDENCY_ERROR = ": Dependency '";
 
     private final Path baseDir;
     private final PluginRegistry pluginRegistry;
@@ -38,7 +43,7 @@ public class ValidateCommand implements Command {
      * @param baseDir the project base directory containing {@code migraphe.yaml}
      * @param pluginRegistry the registry of loaded plugins used to validate plugin-typed entries
      * @param envName the deployment-environment name whose {@code environments/<envName>.yaml}
-     *     overlay is applied, or {@code null} to validate the base configuration only
+     *     overlay is applied, or {@code null} to validate the base configuration and every overlay
      */
     public ValidateCommand(Path baseDir, PluginRegistry pluginRegistry, @Nullable String envName) {
         this(baseDir, pluginRegistry, envName, AnsiColor.isColorEnabled());
@@ -50,7 +55,7 @@ public class ValidateCommand implements Command {
      * @param baseDir the project base directory containing {@code migraphe.yaml}
      * @param pluginRegistry the registry of loaded plugins used to validate plugin-typed entries
      * @param envName the deployment-environment name whose {@code environments/<envName>.yaml}
-     *     overlay is applied, or {@code null} to validate the base configuration only
+     *     overlay is applied, or {@code null} to validate the base configuration and every overlay
      * @param colorEnabled {@code true} to colorize console output
      */
     public ValidateCommand(
@@ -132,9 +137,14 @@ public class ValidateCommand implements Command {
 
     private void displayCheckResults(ValidationOutput result) {
         List<String> errors = result.errors();
+        List<Integer> unclaimed = new ArrayList<>();
+        for (int i = 0; i < errors.size(); i++) {
+            unclaimed.add(i);
+        }
 
         // 1. Project configuration
-        List<String> projectErrors = filterErrors(errors, "migraphe.yaml");
+        List<String> projectErrors =
+                claim(result, unclaimed, message -> message.startsWith("migraphe.yaml"));
         printCheckResult(
                 "Checking project configuration...", projectErrors.isEmpty(), projectErrors);
 
@@ -143,83 +153,76 @@ public class ValidateCommand implements Command {
             return;
         }
 
-        // 1b. Environment overlay (only when one was requested).
+        // 1b. Environment overlays: the requested one, or every overlay that has errors.
         List<String> envErrors =
-                envName != null ? filterErrors(errors, "environments/") : List.of();
+                claim(result, unclaimed, message -> message.startsWith("environments/"));
         if (envName != null) {
             printCheckResult(
                     "Checking environment overlay (" + envName + ")...",
                     envErrors.isEmpty(),
                     envErrors);
+        } else if (!envErrors.isEmpty()) {
+            printCheckResult("Checking environment overlays...", false, envErrors);
         }
 
         // 2. Targets
-        List<String> targetErrors = filterTargetErrors(errors);
+        List<String> targetErrors =
+                claim(
+                        result,
+                        unclaimed,
+                        message -> message.startsWith("targets/") || message.startsWith("target "));
         printCheckResult(
                 "Checking targets (" + result.targetCount() + ")...",
                 targetErrors.isEmpty(),
                 targetErrors);
 
         // 3. Tasks
-        List<String> taskFileErrors = filterTaskFileErrors(errors);
+        List<String> taskFileErrors =
+                claim(
+                        result,
+                        unclaimed,
+                        message ->
+                                (message.startsWith("tasks/") || message.startsWith("task "))
+                                        && !message.contains(DEPENDENCY_ERROR));
         printCheckResult(
                 "Checking tasks (" + result.taskCount() + ")...",
                 taskFileErrors.isEmpty(),
                 taskFileErrors);
 
         // 4. Dependencies
-        List<String> depErrors = filterErrors(errors, "Dependency");
+        List<String> depErrors =
+                claim(result, unclaimed, message -> message.contains(DEPENDENCY_ERROR));
         printCheckResult("Checking dependencies...", depErrors.isEmpty(), depErrors);
 
         // 5. Graph structure
-        List<String> cycleErrors = filterErrors(errors, "Circular");
+        List<String> cycleErrors =
+                claim(result, unclaimed, message -> message.contains("Circular"));
         printCheckResult("Checking graph structure...", cycleErrors.isEmpty(), cycleErrors);
 
         // 6. Whatever no check above claimed: an error not tied to a file, such as a task or
         // target only configuration keys define, still has to be shown.
-        List<String> shown = new ArrayList<>();
-        shown.addAll(projectErrors);
-        shown.addAll(envErrors);
-        shown.addAll(targetErrors);
-        shown.addAll(taskFileErrors);
-        shown.addAll(depErrors);
-        shown.addAll(cycleErrors);
-        List<String> otherErrors = new ArrayList<>(errors);
-        otherErrors.removeAll(shown);
+        List<String> otherErrors = claim(result, unclaimed, message -> true);
         if (!otherErrors.isEmpty()) {
             printCheckResult("Checking other configuration...", false, otherErrors);
         }
     }
 
-    private List<String> filterErrors(List<String> errors, String keyword) {
-        List<String> filtered = new ArrayList<>();
-        for (String error : errors) {
-            if (error.contains(keyword)) {
-                filtered.add(error);
+    /**
+     * Takes, out of the errors no section has claimed yet, those whose text — without the
+     * configurations it occurs under — {@code belongs} accepts, and returns them as shown. Each
+     * error is thereby listed under one section only.
+     */
+    private static List<String> claim(
+            ValidationOutput result, List<Integer> unclaimed, Predicate<String> belongs) {
+        List<String> claimed = new ArrayList<>();
+        for (Iterator<Integer> it = unclaimed.iterator(); it.hasNext(); ) {
+            int i = it.next();
+            if (belongs.test(result.problems().get(i).message())) {
+                claimed.add(result.errors().get(i));
+                it.remove();
             }
         }
-        return filtered;
-    }
-
-    private List<String> filterTargetErrors(List<String> errors) {
-        List<String> filtered = new ArrayList<>();
-        for (String error : errors) {
-            if (error.contains("targets/") || error.startsWith("target ")) {
-                filtered.add(error);
-            }
-        }
-        return filtered;
-    }
-
-    private List<String> filterTaskFileErrors(List<String> errors) {
-        List<String> filtered = new ArrayList<>();
-        for (String error : errors) {
-            if ((error.startsWith("tasks/") || error.startsWith("task "))
-                    && !error.contains("Dependency")) {
-                filtered.add(error);
-            }
-        }
-        return filtered;
+        return claimed;
     }
 
     private void printCheckResult(String label, boolean success, List<String> errors) {

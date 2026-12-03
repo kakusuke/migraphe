@@ -17,8 +17,10 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.StreamSupport;
 import org.eclipse.microprofile.config.spi.ConfigSource;
@@ -254,12 +256,63 @@ public class ConfigLoader {
         Map<NodeId, TaskDefinition<?>> taskDefinitions = new LinkedHashMap<>();
 
         for (NodeId nodeId : extractTaskIds(mainConfig)) {
+            Boolean enabled;
+            try {
+                enabled = declaredEnabled(mainConfig, nodeId);
+            } catch (RuntimeException e) {
+                throw new ConfigurationException(
+                        "Failed to load "
+                                + describeTaskSource(nodeId, taskFiles.get(nodeId))
+                                + ": "
+                                + e.getMessage(),
+                        e);
+            }
             TaskDefinition<?> taskDef =
                     loadTaskDefinition(nodeId, taskFiles.get(nodeId), mainConfig, pluginRegistry);
+            if (Boolean.FALSE.equals(enabled)) {
+                continue;
+            }
             taskDefinitions.put(nodeId, taskDef);
         }
 
         return taskDefinitions;
+    }
+
+    /**
+     * Returns the tasks whose {@code enabled:} resolved to false — the tasks {@link
+     * #loadTaskDefinitions} leaves out.
+     *
+     * @param mainConfig the merged main config containing the {@code task.*} entries
+     * @return the disabled task ids
+     * @throws ConfigurationException if an {@code enabled:} is neither {@code true} nor {@code
+     *     false}
+     */
+    public Set<NodeId> loadDisabledTaskIds(SmallRyeConfig mainConfig) {
+        return taskIdsWhoseEnabled(mainConfig, Boolean.FALSE::equals);
+    }
+
+    /**
+     * Returns the tasks that declare {@code enabled:}, whatever it resolved to.
+     *
+     * @param mainConfig the merged main config containing the {@code task.*} entries
+     * @return the conditional task ids
+     * @throws ConfigurationException if an {@code enabled:} is neither {@code true} nor {@code
+     *     false}
+     */
+    public Set<NodeId> loadConditionalTaskIds(SmallRyeConfig mainConfig) {
+        return taskIdsWhoseEnabled(mainConfig, Objects::nonNull);
+    }
+
+    /** The task ids whose {@link #declaredEnabled} value {@code test} accepts. */
+    private static Set<NodeId> taskIdsWhoseEnabled(
+            SmallRyeConfig mainConfig, Predicate<@Nullable Boolean> test) {
+        Set<NodeId> taskIds = new LinkedHashSet<>();
+        for (NodeId nodeId : extractTaskIds(mainConfig)) {
+            if (test.test(declaredEnabled(mainConfig, nodeId))) {
+                taskIds.add(nodeId);
+            }
+        }
+        return taskIds;
     }
 
     /**
@@ -269,13 +322,20 @@ public class ConfigLoader {
      * target's {@code type} identifies the plugin, and the target's properties are mapped onto that
      * plugin's target-definition type.
      *
+     * @param baseDir the project base directory, whose target files name a target in an error
      * @param mainConfig the merged main config containing the {@code target.*} entries
      * @param pluginRegistry the registry used to resolve plugins by type
      * @return a map from target id to its loaded {@link TargetDefinition}
      * @throws ConfigurationException if a target's type is missing or unknown
      */
     public Map<String, TargetDefinition> loadTargetDefinitions(
-            SmallRyeConfig mainConfig, PluginRegistry pluginRegistry) {
+            Path baseDir, SmallRyeConfig mainConfig, PluginRegistry pluginRegistry) {
+
+        Map<String, Path> targetFiles = new HashMap<>();
+        for (Path targetFile : new YamlFileScanner().scanTargetFiles(resolveScanRoot(baseDir))) {
+            targetFiles.put(
+                    targetFile.getFileName().toString().replaceAll("\\.yaml$", ""), targetFile);
+        }
 
         Map<String, TargetDefinition> targetDefinitions = new LinkedHashMap<>();
 
@@ -283,7 +343,17 @@ public class ConfigLoader {
         Set<String> targetIds = extractTargetIds(mainConfig);
 
         for (String targetId : targetIds) {
-            TargetDefinition targetDef = loadTargetDefinition(targetId, mainConfig, pluginRegistry);
+            TargetDefinition targetDef;
+            try {
+                targetDef = loadTargetDefinition(targetId, mainConfig, pluginRegistry);
+            } catch (RuntimeException e) {
+                throw new ConfigurationException(
+                        "Failed to load "
+                                + describeTargetSource(targetId, targetFiles.get(targetId))
+                                + ": "
+                                + e.getMessage(),
+                        e);
+            }
             targetDefinitions.put(targetId, targetDef);
         }
 
@@ -399,6 +469,34 @@ public class ConfigLoader {
     }
 
     /**
+     * Reads what a task's {@code enabled:} resolved to.
+     *
+     * @param config the merged config
+     * @param taskId the task
+     * @return the resolved value, or {@code null} when the task does not declare {@code enabled:}
+     * @throws ConfigurationException if the value is neither {@code true} nor {@code false}
+     */
+    static @Nullable Boolean declaredEnabled(SmallRyeConfig config, NodeId taskId) {
+        String enabled =
+                config.getConfigValue(MultiFileYamlConfigSource.taskKeyPrefix(taskId) + "enabled")
+                        .getValue();
+        if (enabled == null) {
+            return null;
+        }
+        if (enabled.equalsIgnoreCase("true")) {
+            return true;
+        }
+        if (enabled.equalsIgnoreCase("false")) {
+            return false;
+        }
+        throw new ConfigurationException(
+                "enabled: of task "
+                        + taskId.value()
+                        + " must be true or false, but is: "
+                        + enabled);
+    }
+
+    /**
      * Extracts the set of task ids from the {@code task.*} property names of the config. An id
      * holding a dot is quoted in its keys (see {@link MultiFileYamlConfigSource#taskKeyPrefix}).
      *
@@ -495,6 +593,16 @@ public class ConfigLoader {
         } catch (RuntimeException e) {
             throw new ConfigurationException("Failed to load " + source + ": " + e.getMessage(), e);
         }
+    }
+
+    /**
+     * Where a target comes from, as an error message names it: its file, or — for a target only
+     * {@code target.*} keys define, such as one an environment overlay adds — its id.
+     */
+    private static String describeTargetSource(String targetId, @Nullable Path targetFile) {
+        return targetFile != null
+                ? "target file " + targetFile
+                : "target " + targetId + " (no target file; defined by target.* keys)";
     }
 
     /**

@@ -95,6 +95,56 @@ class ValidateCommandTest {
     }
 
     @Test
+    void shouldListATaskErrorFoundUnderEveryConfigurationUnderTasks() throws IOException {
+        // Given: overlay があり、task の target がどの構成でも存在しない
+        createValidProject(tempDir);
+        Files.writeString(
+                tempDir.resolve("tasks").resolve("test-db").resolve("001_create_users.yaml"),
+                """
+                name: Create users table
+                target: nonexistent
+                up: CREATE TABLE users (id SERIAL PRIMARY KEY);
+                down: DROP TABLE users;
+                """);
+        Path environmentsDir = tempDir.resolve("environments");
+        Files.createDirectories(environmentsDir);
+        Files.writeString(environmentsDir.resolve("dev.yaml"), "greeting: dev\n");
+        ValidateCommand command = new ValidateCommand(tempDir, pluginRegistry, null, false);
+
+        // When
+        int exitCode = command.execute();
+
+        // Then
+        assertThat(exitCode).isEqualTo(1);
+        String output = outputStream.toString(StandardCharsets.UTF_8);
+        assertThat(output)
+                .contains("Checking tasks (1)... FAIL")
+                .contains(
+                        "[base, env: dev] tasks/test-db/001_create_users.yaml: Target"
+                                + " 'nonexistent' not found");
+    }
+
+    @Test
+    void shouldListABrokenOverlayWhenEveryOverlayIsChecked() throws IOException {
+        // Given: --env なしで、読めない overlay がある
+        createValidProject(tempDir);
+        Path environmentsDir = tempDir.resolve("environments");
+        Files.createDirectories(environmentsDir);
+        Files.writeString(environmentsDir.resolve("dev.yaml"), "a: [unclosed\n");
+        ValidateCommand command = new ValidateCommand(tempDir, pluginRegistry, null, false);
+
+        // When
+        int exitCode = command.execute();
+
+        // Then
+        assertThat(exitCode).isEqualTo(1);
+        String output = outputStream.toString(StandardCharsets.UTF_8);
+        assertThat(output)
+                .contains("Checking environment overlays... FAIL")
+                .contains("[env: dev] environments/dev.yaml: Invalid YAML");
+    }
+
+    @Test
     void shouldDisplayErrorCountInSummary() throws IOException {
         // Given: 複数のエラー
         createProjectWithMultipleErrors(tempDir);
@@ -264,6 +314,42 @@ class ValidateCommandTest {
     }
 
     @Test
+    void shouldListAFileLessTaskOrTargetFoundUnderAnOverlayUnderItsSection() throws IOException {
+        createValidProject(tempDir);
+        Path environmentsDir = tempDir.resolve("environments");
+        Files.createDirectories(environmentsDir);
+        Files.writeString(
+                environmentsDir.resolve("production.yaml"),
+                """
+                task:
+                  test-db/003_seed:
+                    name: Seed
+                target:
+                  broken-db:
+                    type: not-a-registered-plugin
+                """);
+        ValidateCommand command = new ValidateCommand(tempDir, pluginRegistry, null, false);
+
+        command.execute();
+
+        String newline = System.lineSeparator();
+        assertThat(outputStream.toString(StandardCharsets.UTF_8))
+                .contains(
+                        "Checking targets (2)... FAIL"
+                                + newline
+                                + "  × [env: production] target broken-db (no target file; defined"
+                                + " by target.* keys): Unknown plugin type"
+                                + " 'not-a-registered-plugin'"
+                                + newline
+                                + "Checking tasks (2)... FAIL"
+                                + newline
+                                + "  × [env: production] task test-db/003_seed (no task file;"
+                                + " defined by task.* keys): Missing required property 'target'"
+                                + newline)
+                .doesNotContain("Checking other configuration...");
+    }
+
+    @Test
     void shouldCountAnUnparsableFileInItsSection() throws IOException {
         createValidProject(tempDir);
         Files.writeString(tempDir.resolve("targets/broken-db.yaml"), "type: [unclosed\n");
@@ -279,6 +365,112 @@ class ValidateCommandTest {
                         "Checking tasks (2)... FAIL"
                                 + newline
                                 + "  × tasks/test-db/002_broken.yaml:");
+    }
+
+    @Test
+    void shouldListEachErrorOnlyUnderItsOwnSection() throws IOException {
+        createValidProject(tempDir);
+        Path environmentsDir = tempDir.resolve("environments");
+        Files.createDirectories(environmentsDir);
+        Files.writeString(
+                environmentsDir.resolve("Circular.yaml"),
+                """
+                task:
+                  test-db/003_seed:
+                    name: Seed
+                """);
+        Path nestedTasksDir = tempDir.resolve("tasks").resolve("targets");
+        Files.createDirectories(nestedTasksDir);
+        Files.writeString(
+                nestedTasksDir.resolve("seed.yaml"),
+                """
+                name: Seed
+                target: missing-db
+                up: INSERT INTO users VALUES (1);
+                down: DELETE FROM users;
+                """);
+        ValidateCommand command = new ValidateCommand(tempDir, pluginRegistry, null, false);
+
+        command.execute();
+
+        String newline = System.lineSeparator();
+        assertThat(outputStream.toString(StandardCharsets.UTF_8))
+                .contains("Checking targets (1)... OK" + newline)
+                .contains("Checking tasks (3)... FAIL" + newline)
+                .contains("Checking graph structure... OK" + newline);
+    }
+
+    @Test
+    void shouldListATaskFileUnderADirectoryNamedEnvironmentsUnderTasks() throws IOException {
+        createValidProject(tempDir);
+        Path nestedTasksDir = tempDir.resolve("tasks").resolve("environments");
+        Files.createDirectories(nestedTasksDir);
+        Files.writeString(
+                nestedTasksDir.resolve("seed.yaml"),
+                """
+                name: Seed
+                target: missing-db
+                up: INSERT INTO users VALUES (1);
+                down: DELETE FROM users;
+                """);
+        ValidateCommand command = new ValidateCommand(tempDir, pluginRegistry, null, false);
+
+        command.execute();
+
+        String newline = System.lineSeparator();
+        assertThat(outputStream.toString(StandardCharsets.UTF_8))
+                .contains("Checking tasks (2)... FAIL" + newline)
+                .doesNotContain("Checking environment overlays...");
+    }
+
+    @Test
+    void shouldListAMissingDependencyOfATaskUnderADirectoryNamedTargetsUnderDependencies()
+            throws IOException {
+        createValidProject(tempDir);
+        Path nestedTasksDir = tempDir.resolve("tasks").resolve("targets");
+        Files.createDirectories(nestedTasksDir);
+        Files.writeString(
+                nestedTasksDir.resolve("seed.yaml"),
+                """
+                name: Seed
+                target: test-db
+                dependencies:
+                  - missing-dep
+                up: INSERT INTO users VALUES (1);
+                down: DELETE FROM users;
+                """);
+        ValidateCommand command = new ValidateCommand(tempDir, pluginRegistry, null, false);
+
+        command.execute();
+
+        String newline = System.lineSeparator();
+        assertThat(outputStream.toString(StandardCharsets.UTF_8))
+                .contains("Checking targets (1)... OK" + newline)
+                .contains("Checking dependencies... FAIL" + newline);
+    }
+
+    @Test
+    void shouldListATaskErrorUnderTasksWhateverWordsItsIdContains() throws IOException {
+        createValidProject(tempDir);
+        Path tasksDir = tempDir.resolve("tasks").resolve("test-db");
+        String taskWithoutName =
+                """
+                target: test-db
+                up: SELECT 1;
+                down: SELECT 1;
+                """;
+        Files.writeString(tasksDir.resolve("migraphe.yaml"), taskWithoutName);
+        Files.writeString(tasksDir.resolve("add_Dependency_Circular.yaml"), taskWithoutName);
+        ValidateCommand command = new ValidateCommand(tempDir, pluginRegistry, null, false);
+
+        command.execute();
+
+        String newline = System.lineSeparator();
+        assertThat(outputStream.toString(StandardCharsets.UTF_8))
+                .contains("Checking project configuration... OK" + newline)
+                .contains("Checking tasks (3)... FAIL" + newline)
+                .contains("Checking dependencies... OK" + newline)
+                .contains("Checking graph structure... OK" + newline);
     }
 
     private void createValidProject(Path baseDir) throws IOException {
