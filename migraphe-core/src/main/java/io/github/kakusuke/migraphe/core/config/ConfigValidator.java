@@ -275,10 +275,12 @@ public class ConfigValidator {
             }
             String taskSource = describeTask(taskId, readableTaskFiles);
             Boolean enabled = null;
+            String enabledError = null;
             try {
                 enabled = ConfigLoader.declaredEnabled(resolved, taskId);
             } catch (RuntimeException e) {
-                errors.add(taskSource + ": " + e.getMessage());
+                enabledError = taskSource + ": " + e.getMessage();
+                errors.add(enabledError);
                 conditionalTasks.add(taskId);
             }
             if (enabled != null) {
@@ -290,7 +292,10 @@ public class ConfigValidator {
                         new PrefixedConfigSource(
                                 resolved, MultiFileYamlConfigSource.taskKeyPrefix(taskId));
             } catch (RuntimeException e) {
-                errors.add(taskSource + ": " + e.getMessage());
+                String taskError = taskSource + ": " + e.getMessage();
+                if (!taskError.equals(enabledError)) {
+                    errors.add(taskError);
+                }
                 continue;
             }
             List<String> taskErrors = validateTask(task, taskSource, validTargetIds, targetTypes);

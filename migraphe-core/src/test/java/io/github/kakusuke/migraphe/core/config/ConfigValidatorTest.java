@@ -486,7 +486,7 @@ class ConfigValidatorTest {
     }
 
     @Test
-    void shouldReportASelfReferencingEnabledInsteadOfThrowing() throws IOException {
+    void shouldReportASelfReferencingEnabledOnce() throws IOException {
         createValidProject(tempDir);
         Files.writeString(
                 tempDir.resolve("migraphe.yaml"),
@@ -509,7 +509,9 @@ class ConfigValidatorTest {
 
         ConfigValidator.ValidationOutput result = validator.validate(tempDir);
 
-        assertThat(result.errors()).anyMatch(e -> e.startsWith("tasks/test-db/002_seed.yaml: "));
+        assertThat(result.errors())
+                .filteredOn(e -> e.startsWith("tasks/test-db/002_seed.yaml: "))
+                .hasSize(1);
     }
 
     @Test
