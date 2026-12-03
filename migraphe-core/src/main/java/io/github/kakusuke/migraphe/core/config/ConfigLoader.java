@@ -267,11 +267,11 @@ public class ConfigLoader {
                                 + e.getMessage(),
                         e);
             }
+            TaskDefinition<?> taskDef =
+                    loadTaskDefinition(nodeId, taskFiles.get(nodeId), mainConfig, pluginRegistry);
             if (Boolean.FALSE.equals(enabled)) {
                 continue;
             }
-            TaskDefinition<?> taskDef =
-                    loadTaskDefinition(nodeId, taskFiles.get(nodeId), mainConfig, pluginRegistry);
             taskDefinitions.put(nodeId, taskDef);
         }
 
