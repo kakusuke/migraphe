@@ -11,6 +11,7 @@ Claude session records. Newest entries first. This is the only place session rec
 - **validate**: 自己参照の `enabled:` を例外ではなくエラーとして報告する。値が不正な `enabled:` の task は宣言ありとして扱い、誤った依存エラーを重ねない。
 - **CLI の振り分けで文字列を解析しない**: `ValidationOutput.problems()` が各エラーを本文と構成名に分けて返し、CLI はその本文で tasks・targets 欄に振り分ける。前置き `[...] ` を文字列から外す処理（`[` で始まり `] ` を含まないエラーで先頭 1 文字を削る。今は起きない）を削除した（ユーザー判断：作り変え。`errors()` は従来どおり）。
 - **削除**: `MigrationGraph.validate()` と `ValidationResult`（ユーザー判断：デッドコード）。唯一の呼び出し元は、未解決の依存でも読み込めるようにした変更（f1bb149）で `hasCycle()` に置き換わっていた。tidy-notes の該当記述も直した。
+- **2 回目のレビュー**: 無効な task も定義を組み立てて検査してから外す（ユーザー判断）。load も validate も同じ。これまで overlay で打ち間違えた id に `enabled: false` だけを書くと、ファイルのない task として読み飛ばされ、誤りに気付けなかった。その構成に定義のない target を指す無効な task はエラー（ユーザー判断）。代償として、無効な task も値をすべて展開できなければならない（dev にしかない target・変数を使う task は本番で `enabled:` だけでは無効にできず、base に定義を置く）。決定 38 を書き直した。既存テスト 3 件のフィクスチャを新しい方針に合わせた。指摘の 1 件（ファイルのない task の読み込みエラーがファイルを示さない）は誤検知で、すでに id を示して止まっていた。
 - CHANGELOG: #99 の項目（旧 Session 87）を時系列どおり Session 84b として 84 と 85 の間に移した。
 - Tests: TDD サイクルはすべて cycle-verifier で closed（件数の和集合は 1 回目の監査でテストの弱さを指摘され、overlay を 2 つにして直した）。
 
