@@ -7,6 +7,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import io.github.kakusuke.migraphe.api.graph.Fingerprinter;
 import io.github.kakusuke.migraphe.api.graph.MigrationNode;
 import io.github.kakusuke.migraphe.api.graph.NodeId;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -618,5 +619,21 @@ class MigrationGraphTest {
 
         // then: V004 は V001, V002, V003 に依存（V001 は重複しない）
         assertThat(allDependencies).containsExactlyInAnyOrder(id1, id2, id3);
+    }
+
+    @Test
+    void shouldListTasksWithUnresolvedDependenciesInIdOrder() {
+        MigrationGraph graph = MigrationGraph.create();
+        List<NodeId> idsInOrder = new ArrayList<>();
+        for (int i = 0; i < 20; i++) {
+            idsInOrder.add(NodeId.of(String.format("task-%02d", i)));
+        }
+        for (NodeId id : idsInOrder.reversed()) {
+            graph.addNode(node(id.value()).dependencies(NodeId.of("missing")).build());
+        }
+
+        Map<NodeId, Set<NodeId>> unresolved = graph.unresolvedDependencies();
+
+        assertThat(unresolved.keySet()).containsExactlyElementsOf(idsInOrder);
     }
 }

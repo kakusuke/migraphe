@@ -493,6 +493,7 @@ public final class MigrationGraph implements MigrationGraphView {
 
     /**
      * Collects, for each node {@code from} accepts, the declared dependencies {@code to} accepts.
+     * The nodes come in id order, so a message listing them reads the same on every run.
      *
      * <p>Reads {@code node.dependencies()} rather than the adjacency list, for the reason {@link
      * #unresolvedDependencies()} gives.
@@ -500,7 +501,9 @@ public final class MigrationGraph implements MigrationGraphView {
     private Map<NodeId, Set<NodeId>> dependenciesNaming(
             Predicate<MigrationNode> from, Predicate<NodeId> to) {
         Map<NodeId, Set<NodeId>> result = new LinkedHashMap<>();
-        for (MigrationNode node : nodes.values()) {
+        List<MigrationNode> inIdOrder = new ArrayList<>(nodes.values());
+        inIdOrder.sort(Comparator.comparing(node -> node.id().value()));
+        for (MigrationNode node : inIdOrder) {
             if (!from.test(node)) {
                 continue;
             }
