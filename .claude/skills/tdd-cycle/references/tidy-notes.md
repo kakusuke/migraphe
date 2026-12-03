@@ -819,6 +819,16 @@ Counting `/**` against `*/` does not catch it — the delimiters still balance. 
 The same slip in reverse — deleting a method and leaving its doc behind — has happened too; the
 orphan then attaches itself to whatever follows.
 
+## `ValidateCommand`'s sections match a directory name at the start of the text
+
+Each error goes to the first section whose predicate accepts its text, so a predicate that matches
+too much takes errors from the sections after it. Tasks and targets are scanned recursively, so
+`tasks/environments/seed.yaml` and `tasks/targets/seed.yaml` are real task files. A path predicate
+written as `contains("environments/")` steals the first, and it did. Anchor a directory with
+`startsWith`. Where one section's text may legitimately contain another's directory, claim the
+narrower section first. Tasks are claimed before targets for exactly that reason. Do not "simplify"
+either back.
+
 ## Small wins worth remembering
 
 - When a loop pre-computes a value for a guard and then calls a helper that recomputes it, pass it

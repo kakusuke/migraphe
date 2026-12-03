@@ -400,6 +400,29 @@ class ValidateCommandTest {
                 .contains("Checking graph structure... OK" + newline);
     }
 
+    @Test
+    void shouldListATaskFileUnderADirectoryNamedEnvironmentsUnderTasks() throws IOException {
+        createValidProject(tempDir);
+        Path nestedTasksDir = tempDir.resolve("tasks").resolve("environments");
+        Files.createDirectories(nestedTasksDir);
+        Files.writeString(
+                nestedTasksDir.resolve("seed.yaml"),
+                """
+                name: Seed
+                target: missing-db
+                up: INSERT INTO users VALUES (1);
+                down: DELETE FROM users;
+                """);
+        ValidateCommand command = new ValidateCommand(tempDir, pluginRegistry, null, false);
+
+        command.execute();
+
+        String newline = System.lineSeparator();
+        assertThat(outputStream.toString(StandardCharsets.UTF_8))
+                .contains("Checking tasks (2)... FAIL" + newline)
+                .doesNotContain("Checking environment overlays...");
+    }
+
     private void createValidProject(Path baseDir) throws IOException {
         String projectYaml =
                 """

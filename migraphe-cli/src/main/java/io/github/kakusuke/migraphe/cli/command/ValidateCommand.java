@@ -152,7 +152,7 @@ public class ValidateCommand implements Command {
 
         // 1b. Environment overlays: the requested one, or every overlay that has errors.
         List<String> envErrors =
-                claim(result, unclaimed, message -> message.contains("environments/"));
+                claim(result, unclaimed, message -> message.startsWith("environments/"));
         if (envName != null) {
             printCheckResult(
                     "Checking environment overlay (" + envName + ")...",
