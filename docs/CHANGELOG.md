@@ -14,6 +14,7 @@ Claude session records. Newest entries first. This is the only place session rec
 - **2 回目のレビュー**: 無効な task も定義を組み立てて検査してから外す（ユーザー判断）。load も validate も同じ。これまで overlay で打ち間違えた id に `enabled: false` だけを書くと、ファイルのない task として読み飛ばされ、誤りに気付けなかった。その構成に定義のない target を指す無効な task はエラー（ユーザー判断）。代償として、無効な task も値をすべて展開できなければならない（dev にしかない target・変数を使う task は本番で `enabled:` だけでは無効にできず、base に定義を置く）。決定 38 を書き直した。既存テスト 3 件のフィクスチャを新しい方針に合わせた。指摘の 1 件（ファイルのない task の読み込みエラーがファイルを示さない）は誤検知で、すでに id を示して止まっていた。
 - **説明文**: Gradle の `env` の javadoc と ValidateCommand のコメントを、env なしの validate が base とすべての overlay を検査する現状に合わせた。残りの既存不具合 2 件（不正な `project.scan-root` で validate が例外で落ちる／誤りのある task への依存が「見つからない」と報告される）は直さない（ユーザー判断）。
 - **CLI の欄の振り分け**（ユーザー判断：直す）: 全欄を構成名なしの本文で振り分け、各エラーは最初に当てはまった 1 欄だけに出す。監査で、`tasks/` は再帰的に読むため `tasks/environments/`・`tasks/targets/` 配下の task のエラーが `contains` の判定で environment・targets 欄に取られると分かり、どちらも `startsWith` に絞った（tidy-notes に罠として記録）。
+- **3 回目のレビュー**: 自己参照の `enabled:` を 1 回だけ報告する。値を展開できない無効な task も無効として記録し、依存元には「disabled」と出す。CLI の project・依存の欄もエラー文の形で振り分ける（循環の欄は確かめるテストがなく、元のまま）。`up` が止まるときの依存の一覧を task id の順に並べる。空の `enabled:` はエラーのまま（ユーザー判断、決定 37 の例外として決定 38 に記録）。決定 37 の「場所を示す」は定義の読み込みに絞った（ユーザー判断。plugin の `createTarget` の失敗にはファイル名が付かない）。壊れた `migraphe.yaml` で validate が例外で落ちる件は直さない（ユーザー判断。不正な `scan-root` と同じ箇所）。
 - CHANGELOG: #99 の項目（旧 Session 87）を時系列どおり Session 84b として 84 と 85 の間に移した。
 - Tests: TDD サイクルはすべて cycle-verifier で closed（件数の和集合は 1 回目の監査でテストの弱さを指摘され、overlay を 2 つにして直した）。
 
