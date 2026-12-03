@@ -66,11 +66,33 @@ public class ConfigValidator {
     /**
      * One error, apart from the configurations it occurs under.
      *
+     * @param kind what the error is about, so a reader can group errors without parsing the text
      * @param message the error, without any configuration prefix
      * @param configurations the configurations it occurs under ({@code base}, {@code env: dev}),
      *     empty when only one configuration was validated
      */
-    public record Problem(String message, List<String> configurations) {}
+    public record Problem(Kind kind, String message, List<String> configurations) {}
+
+    /** What a problem is about. */
+    public enum Kind {
+        /** {@code migraphe.yaml} is missing. */
+        PROJECT,
+        /** An environment overlay is missing or cannot be read. */
+        ENVIRONMENT,
+        /** A target, from its file or from {@code target.*} keys. */
+        TARGET,
+        /** A task, from its file or from {@code task.*} keys, apart from its dependencies. */
+        TASK,
+        /** A task's dependency is missing, disabled, or conditional where the task is not. */
+        DEPENDENCY,
+        /** A dependency cycle. */
+        CYCLE,
+        /**
+         * Anything not tied to one target or task: a key that names no task field, or values the
+         * configuration as a whole cannot bind.
+         */
+        OTHER
+    }
 
     /**
      * Validates the configuration rooted at the given directory, under the base configuration and
@@ -132,7 +154,7 @@ public class ConfigValidator {
         }
 
         // Each distinct error once, labelled with every configuration it occurs under.
-        Map<String, List<String>> labelsByError = new LinkedHashMap<>();
+        Map<Problem, List<String>> labelsByError = new LinkedHashMap<>();
         Set<String> targetIds = new HashSet<>();
         Set<NodeId> taskIds = new HashSet<>();
         List<@Nullable String> configurations = new ArrayList<>();
@@ -143,7 +165,7 @@ public class ConfigValidator {
             targetIds.addAll(checked.targetIds());
             taskIds.addAll(checked.taskIds());
             String label = configuration == null ? "base" : "env: " + configuration;
-            for (String error : checked.errors()) {
+            for (Problem error : checked.errors()) {
                 labelsByError.computeIfAbsent(error, e -> new ArrayList<>()).add(label);
             }
         }
@@ -151,8 +173,8 @@ public class ConfigValidator {
         List<Problem> problems = new ArrayList<>();
         labelsByError.forEach(
                 (error, labels) -> {
-                    errors.add("[" + String.join(", ", labels) + "] " + error);
-                    problems.add(new Problem(error, labels));
+                    errors.add("[" + String.join(", ", labels) + "] " + error.message());
+                    problems.add(new Problem(error.kind(), error.message(), labels));
                 });
         return new ValidationOutput(errors, targetIds.size(), taskIds.size(), problems);
     }
@@ -160,14 +182,14 @@ public class ConfigValidator {
     /** Validates the configuration under the base configuration or one overlay. */
     private Checked validateUnder(
             Path baseDir, @Nullable String envName, Map<String, String> variables) {
-        List<String> errors = new ArrayList<>();
+        List<Problem> errors = new ArrayList<>();
         YamlFileScanner scanner = new YamlFileScanner();
         TaskIdGenerator idGenerator = new TaskIdGenerator();
 
         // 1. Ensure migraphe.yaml exists.
         Path projectConfigFile = scanner.findProjectConfig(baseDir);
         if (projectConfigFile == null) {
-            errors.add("migraphe.yaml: Project configuration file not found");
+            report(errors, Kind.PROJECT, "migraphe.yaml: Project configuration file not found");
             // Without migraphe.yaml no further validation is meaningful.
             return new Checked(errors, Set.of(), Set.of());
         }
@@ -179,7 +201,7 @@ public class ConfigValidator {
         // configuration is what gets validated.
         Map<String, String> overlay = new HashMap<>();
         if (envName != null) {
-            errors.addAll(loadOverlay(scanner, scanRoot, envName, overlay));
+            reportAll(errors, Kind.ENVIRONMENT, loadOverlay(scanner, scanRoot, envName, overlay));
         }
 
         // 2. Load and validate each targets/*.yaml individually.
@@ -195,7 +217,7 @@ public class ConfigValidator {
             if (readErrors.isEmpty()) {
                 readableTargetFiles.add(targetFile);
             } else {
-                errors.addAll(readErrors);
+                reportAll(errors, Kind.TARGET, readErrors);
                 unreadableTargetIds.add(targetId);
             }
         }
@@ -210,7 +232,7 @@ public class ConfigValidator {
             if (readErrors.isEmpty()) {
                 readableTaskFiles.put(taskId, taskFile);
             } else {
-                errors.addAll(readErrors);
+                reportAll(errors, Kind.TASK, readErrors);
                 unreadableTaskIds.add(taskId);
             }
         }
@@ -224,7 +246,7 @@ public class ConfigValidator {
                             overlay.isEmpty() ? null : new MapConfigSource(overlay, 500),
                             variables);
         } catch (RuntimeException e) {
-            errors.add(e.getMessage());
+            report(errors, Kind.OTHER, String.valueOf(e.getMessage()));
             return new Checked(errors, Set.of(), Set.of());
         }
 
@@ -243,29 +265,36 @@ public class ConfigValidator {
             try {
                 typeValue = resolved.getConfigValue("target." + targetId + ".type");
             } catch (RuntimeException e) {
-                errors.add(targetSource + ": " + e.getMessage());
+                report(errors, Kind.TARGET, targetSource + ": " + e.getMessage());
                 continue;
             }
             String type = typeValue.getValue();
             if (type == null && typeValue.getRawValue() != null) {
-                errors.add(targetSource + ": Could not expand 'type': " + typeValue.getRawValue());
+                report(
+                        errors,
+                        Kind.TARGET,
+                        targetSource + ": Could not expand 'type': " + typeValue.getRawValue());
                 continue;
             }
             List<String> targetErrors = validateTargetType(targetSource, type);
             if (targetErrors.isEmpty() && type != null) {
-                errors.addAll(validateTargetValues(resolved, targetId, type, targetSource));
+                reportAll(
+                        errors,
+                        Kind.TARGET,
+                        validateTargetValues(resolved, targetId, type, targetSource));
                 validTargetIds.add(targetId);
                 // Capture the effective target type for later plugin-specific task validation.
                 targetTypes.put(targetId, type);
             } else {
-                errors.addAll(targetErrors);
+                reportAll(errors, Kind.TARGET, targetErrors);
             }
         }
 
         // 3. Validate each task as resolved.
         Map<NodeId, TaskInfo> validTasks = new HashMap<>();
 
-        Set<NodeId> taskIds = ConfigLoader.extractTaskIds(resolved, errors::add);
+        Set<NodeId> taskIds =
+                ConfigLoader.extractTaskIds(resolved, error -> report(errors, Kind.OTHER, error));
 
         Set<NodeId> disabledTasks = new HashSet<>();
         Set<NodeId> conditionalTasks = new HashSet<>();
@@ -280,7 +309,7 @@ public class ConfigValidator {
                 enabled = ConfigLoader.declaredEnabled(resolved, taskId);
             } catch (RuntimeException e) {
                 enabledError = taskSource + ": " + e.getMessage();
-                errors.add(enabledError);
+                report(errors, Kind.TASK, enabledError);
                 conditionalTasks.add(taskId);
             }
             if (enabled != null) {
@@ -297,12 +326,12 @@ public class ConfigValidator {
             } catch (RuntimeException e) {
                 String taskError = taskSource + ": " + e.getMessage();
                 if (!taskError.equals(enabledError)) {
-                    errors.add(taskError);
+                    report(errors, Kind.TASK, taskError);
                 }
                 continue;
             }
             List<String> taskErrors = validateTask(task, taskSource, validTargetIds, targetTypes);
-            errors.addAll(taskErrors);
+            reportAll(errors, Kind.TASK, taskErrors);
             if (!Boolean.FALSE.equals(enabled) && taskErrors.isEmpty()) {
                 validTasks.put(taskId, extractTaskInfo(task));
             }
@@ -316,21 +345,27 @@ public class ConfigValidator {
             for (String depId : taskInfo.dependencies()) {
                 NodeId depNodeId = NodeId.of(depId);
                 if (disabledTasks.contains(depNodeId)) {
-                    errors.add(
+                    report(
+                            errors,
+                            Kind.DEPENDENCY,
                             describeTask(taskId, readableTaskFiles)
                                     + ": Dependency '"
                                     + depId
                                     + "' is disabled (enabled: is false)");
                 } else if (conditionalTasks.contains(depNodeId)
                         && !conditionalTasks.contains(taskId)) {
-                    errors.add(
+                    report(
+                            errors,
+                            Kind.DEPENDENCY,
                             describeTask(taskId, readableTaskFiles)
                                     + ": Dependency '"
                                     + depId
                                     + "' declares enabled: and this task does not; declare"
                                     + " enabled: here too, or drop the dependency");
                 } else if (!validTasks.containsKey(depNodeId)) {
-                    errors.add(
+                    report(
+                            errors,
+                            Kind.DEPENDENCY,
                             describeTask(taskId, readableTaskFiles)
                                     + ": Dependency '"
                                     + depId
@@ -341,7 +376,7 @@ public class ConfigValidator {
 
         // 5. Detect dependency cycles (DFS).
         List<String> cycleErrors = detectCycles(validTasks);
-        errors.addAll(cycleErrors);
+        reportAll(errors, Kind.CYCLE, cycleErrors);
 
         Set<String> checkedTargetIds = new HashSet<>(targetIds);
         checkedTargetIds.addAll(unreadableTargetIds);
@@ -351,13 +386,24 @@ public class ConfigValidator {
     }
 
     /** What one configuration's validation found: its errors and the ids it checked. */
-    private record Checked(List<String> errors, Set<String> targetIds, Set<NodeId> taskIds) {
+    private record Checked(List<Problem> errors, Set<String> targetIds, Set<NodeId> taskIds) {
         ValidationOutput output() {
             return new ValidationOutput(
-                    errors,
+                    errors.stream().map(Problem::message).toList(),
                     targetIds.size(),
                     taskIds.size(),
-                    errors.stream().map(error -> new Problem(error, List.of())).toList());
+                    errors);
+        }
+    }
+
+    /** Records an error found under a single configuration. */
+    private static void report(List<Problem> errors, Kind kind, String message) {
+        errors.add(new Problem(kind, message, List.of()));
+    }
+
+    private static void reportAll(List<Problem> errors, Kind kind, List<String> messages) {
+        for (String message : messages) {
+            report(errors, kind, message);
         }
     }
 
