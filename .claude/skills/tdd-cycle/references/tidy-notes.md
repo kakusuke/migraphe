@@ -824,10 +824,10 @@ orphan then attaches itself to whatever follows.
 Each error goes to the first section whose predicate accepts its text, so a predicate that matches
 too much takes errors from the sections after it. Tasks and targets are scanned recursively, so
 `tasks/environments/seed.yaml` and `tasks/targets/seed.yaml` are real task files. A path predicate
-written as `contains("environments/")` steals the first, and it did. Anchor a directory with
-`startsWith`. Where one section's text may legitimately contain another's directory, claim the
-narrower section first. Tasks are claimed before targets for exactly that reason. Do not "simplify"
-either back.
+written as `contains("environments/")` steals the first, and it did. The same
+happened with `contains("targets/")`, which took a missing dependency of `tasks/targets/a.yaml` away
+from the dependencies section. Anchor a directory with `startsWith`, and do not "simplify" it back to
+`contains`.
 
 ## Small wins worth remembering
 

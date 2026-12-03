@@ -423,6 +423,32 @@ class ValidateCommandTest {
                 .doesNotContain("Checking environment overlays...");
     }
 
+    @Test
+    void shouldListAMissingDependencyOfATaskUnderADirectoryNamedTargetsUnderDependencies()
+            throws IOException {
+        createValidProject(tempDir);
+        Path nestedTasksDir = tempDir.resolve("tasks").resolve("targets");
+        Files.createDirectories(nestedTasksDir);
+        Files.writeString(
+                nestedTasksDir.resolve("seed.yaml"),
+                """
+                name: Seed
+                target: test-db
+                dependencies:
+                  - missing-dep
+                up: INSERT INTO users VALUES (1);
+                down: DELETE FROM users;
+                """);
+        ValidateCommand command = new ValidateCommand(tempDir, pluginRegistry, null, false);
+
+        command.execute();
+
+        String newline = System.lineSeparator();
+        assertThat(outputStream.toString(StandardCharsets.UTF_8))
+                .contains("Checking targets (1)... OK" + newline)
+                .contains("Checking dependencies... FAIL" + newline);
+    }
+
     private void createValidProject(Path baseDir) throws IOException {
         String projectYaml =
                 """

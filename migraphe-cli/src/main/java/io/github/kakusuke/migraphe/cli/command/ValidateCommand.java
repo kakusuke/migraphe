@@ -162,8 +162,18 @@ public class ValidateCommand implements Command {
             printCheckResult("Checking environment overlays...", false, envErrors);
         }
 
-        // 2. Tasks are claimed before targets: a task file under a directory named targets/
-        // belongs to the tasks.
+        // 2. Targets
+        List<String> targetErrors =
+                claim(
+                        result,
+                        unclaimed,
+                        message -> message.startsWith("targets/") || message.startsWith("target "));
+        printCheckResult(
+                "Checking targets (" + result.targetCount() + ")...",
+                targetErrors.isEmpty(),
+                targetErrors);
+
+        // 3. Tasks
         List<String> taskFileErrors =
                 claim(
                         result,
@@ -171,17 +181,6 @@ public class ValidateCommand implements Command {
                         message ->
                                 (message.startsWith("tasks/") || message.startsWith("task "))
                                         && !message.contains("Dependency"));
-        List<String> targetErrors =
-                claim(
-                        result,
-                        unclaimed,
-                        message -> message.contains("targets/") || message.startsWith("target "));
-        printCheckResult(
-                "Checking targets (" + result.targetCount() + ")...",
-                targetErrors.isEmpty(),
-                targetErrors);
-
-        // 3. Tasks
         printCheckResult(
                 "Checking tasks (" + result.taskCount() + ")...",
                 taskFileErrors.isEmpty(),
