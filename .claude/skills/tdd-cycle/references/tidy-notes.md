@@ -826,8 +826,11 @@ too much takes errors from the sections after it. Tasks and targets are scanned 
 `tasks/environments/seed.yaml` and `tasks/targets/seed.yaml` are real task files. A path predicate
 written as `contains("environments/")` steals the first, and it did. The same
 happened with `contains("targets/")`, which took a missing dependency of `tasks/targets/a.yaml` away
-from the dependencies section. Anchor a directory with `startsWith`, and do not "simplify" it back to
-`contains`.
+from the dependencies section. A word is no safer: `contains("migraphe.yaml")` and
+`contains("Dependency")` took the errors of task files named
+`migraphe.yaml` or `add_Dependency_Circular.yaml`. Match each section on the shape of its own
+errors — a directory with `startsWith`, a dependency error on `": Dependency '"` — and do not
+"simplify" one back to a bare `contains`.
 
 ## Small wins worth remembering
 

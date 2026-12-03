@@ -29,6 +29,9 @@ import org.jspecify.annotations.Nullable;
  */
 public class ValidateCommand implements Command {
 
+    /** What every dependency error holds right after its task's source. */
+    private static final String DEPENDENCY_ERROR = ": Dependency '";
+
     private final Path baseDir;
     private final PluginRegistry pluginRegistry;
     private final @Nullable String envName;
@@ -141,7 +144,7 @@ public class ValidateCommand implements Command {
 
         // 1. Project configuration
         List<String> projectErrors =
-                claim(result, unclaimed, message -> message.contains("migraphe.yaml"));
+                claim(result, unclaimed, message -> message.startsWith("migraphe.yaml"));
         printCheckResult(
                 "Checking project configuration...", projectErrors.isEmpty(), projectErrors);
 
@@ -180,7 +183,7 @@ public class ValidateCommand implements Command {
                         unclaimed,
                         message ->
                                 (message.startsWith("tasks/") || message.startsWith("task "))
-                                        && !message.contains("Dependency"));
+                                        && !message.contains(DEPENDENCY_ERROR));
         printCheckResult(
                 "Checking tasks (" + result.taskCount() + ")...",
                 taskFileErrors.isEmpty(),
@@ -188,7 +191,7 @@ public class ValidateCommand implements Command {
 
         // 4. Dependencies
         List<String> depErrors =
-                claim(result, unclaimed, message -> message.contains("Dependency"));
+                claim(result, unclaimed, message -> message.contains(DEPENDENCY_ERROR));
         printCheckResult("Checking dependencies...", depErrors.isEmpty(), depErrors);
 
         // 5. Graph structure

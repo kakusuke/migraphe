@@ -449,6 +449,30 @@ class ValidateCommandTest {
                 .contains("Checking dependencies... FAIL" + newline);
     }
 
+    @Test
+    void shouldListATaskErrorUnderTasksWhateverWordsItsIdContains() throws IOException {
+        createValidProject(tempDir);
+        Path tasksDir = tempDir.resolve("tasks").resolve("test-db");
+        String taskWithoutName =
+                """
+                target: test-db
+                up: SELECT 1;
+                down: SELECT 1;
+                """;
+        Files.writeString(tasksDir.resolve("migraphe.yaml"), taskWithoutName);
+        Files.writeString(tasksDir.resolve("add_Dependency_Circular.yaml"), taskWithoutName);
+        ValidateCommand command = new ValidateCommand(tempDir, pluginRegistry, null, false);
+
+        command.execute();
+
+        String newline = System.lineSeparator();
+        assertThat(outputStream.toString(StandardCharsets.UTF_8))
+                .contains("Checking project configuration... OK" + newline)
+                .contains("Checking tasks (3)... FAIL" + newline)
+                .contains("Checking dependencies... OK" + newline)
+                .contains("Checking graph structure... OK" + newline);
+    }
+
     private void createValidProject(Path baseDir) throws IOException {
         String projectYaml =
                 """
