@@ -144,7 +144,7 @@ public class ValidateCommand implements Command {
             return;
         }
 
-        // 1b. Environment overlay (only when one was requested).
+        // 1b. Environment overlays: the requested one, or every overlay that has errors.
         List<String> envErrors = filterErrors(errors, "environments/");
         if (envName != null) {
             printCheckResult(

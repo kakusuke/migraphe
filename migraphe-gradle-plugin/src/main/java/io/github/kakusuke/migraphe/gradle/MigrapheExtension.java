@@ -47,9 +47,9 @@ public abstract class MigrapheExtension {
      * applied on top of the base configuration.
      *
      * <p>This is the Gradle counterpart of the CLI's {@code --env} option: it selects a set of
-     * configuration overrides, not a target. When unset, only the base configuration is used. A
-     * name that has no matching file under {@code environments/} fails the build rather than being
-     * silently ignored.
+     * configuration overrides, not a target. When unset, the other tasks use the base configuration
+     * alone, and validation checks the base configuration and every overlay. A name that has no
+     * matching file under {@code environments/} fails the build rather than being silently ignored.
      *
      * @return the configurable environment-name property
      */
