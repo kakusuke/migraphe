@@ -1014,6 +1014,21 @@ class ConfigValidatorTest {
     }
 
     @Test
+    void shouldNotLetACallerChangeTheProblems() throws IOException {
+        createProjectWithNonExistentTarget(tempDir);
+
+        List<ConfigValidator.Problem> ofOneConfiguration = validator.validate(tempDir).problems();
+        Files.createDirectories(tempDir.resolve("environments"));
+        Files.writeString(tempDir.resolve("environments/dev.yaml"), "seed: 1\n");
+        List<ConfigValidator.Problem> ofEveryConfiguration = validator.validate(tempDir).problems();
+
+        assertThatThrownBy(ofOneConfiguration::clear)
+                .isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(ofEveryConfiguration::clear)
+                .isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    @Test
     void shouldNameAFailureThatCarriesNoMessageByItsType() {
         assertThat(ConfigValidator.describe(new IllegalStateException()))
                 .isEqualTo("java.lang.IllegalStateException");

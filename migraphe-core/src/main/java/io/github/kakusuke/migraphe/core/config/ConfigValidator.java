@@ -54,6 +54,11 @@ public class ConfigValidator {
      */
     public record ValidationOutput(
             List<String> errors, int targetCount, int taskCount, List<Problem> problems) {
+        public ValidationOutput {
+            errors = List.copyOf(errors);
+            problems = List.copyOf(problems);
+        }
+
         /**
          * Indicates whether validation passed.
          *
