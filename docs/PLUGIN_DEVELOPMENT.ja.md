@@ -28,7 +28,7 @@ dependencyResolutionManagement {
 ```kotlin
 // build.gradle.kts
 dependencies {
-    implementation("com.github.kakusuke.migraphe:migraphe-api:v0.7.1")
+    implementation("com.github.kakusuke.migraphe:migraphe-api:v0.8.0")
 }
 ```
 

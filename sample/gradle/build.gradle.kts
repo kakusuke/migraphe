@@ -1,5 +1,5 @@
 plugins {
-    id("io.github.kakusuke.migraphe") version "v0.7.1"
+    id("io.github.kakusuke.migraphe") version "v0.8.0"
 }
 
 repositories {
@@ -8,7 +8,7 @@ repositories {
 }
 
 dependencies {
-    migraphePlugin("com.github.kakusuke.migraphe:migraphe-plugin-postgresql:v0.7.1")
-    migraphePlugin("com.github.kakusuke.migraphe:migraphe-plugin-mysql:v0.7.1")
-    migraphePlugin("com.github.kakusuke.migraphe:migraphe-plugin-generator-json:v0.7.1")
+    migraphePlugin("com.github.kakusuke.migraphe:migraphe-plugin-postgresql:v0.8.0")
+    migraphePlugin("com.github.kakusuke.migraphe:migraphe-plugin-mysql:v0.8.0")
+    migraphePlugin("com.github.kakusuke.migraphe:migraphe-plugin-generator-json:v0.8.0")
 }

@@ -20,6 +20,7 @@ Claude session records. Newest entries first. This is the only place session rec
   - target の type・`enabled:`・タスク読み込みの catch も `describe` を使う。テストで失敗させられないため Red なしで変更した（ユーザー了承済み）。
   - `Problem` の引数変更は互換性を壊すという指摘は、`Problem` が未リリース（v0.7.1 に含まれない）なので対応不要。
   - 残る点: 打ち切ったときも末尾の「Validation failed with N errors」は隠れたエラーを含めて数える。
+- **Version bump 0.7.1 → 0.8.0**（ユーザー判断）: `enabled:`、`!raw`、全オーバーレイの validate を出すため。タスクの値の `${...}` を展開するようになった変更（PR #97）、空の値を書いていないものとして扱う変更、`--env` なしの validate が全オーバーレイを検査する変更は既存の設定を壊しうるので、0.x の慣習どおり MINOR を上げた。
 
 ### 2026-12-02 (Session 87)
 
