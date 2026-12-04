@@ -1014,6 +1014,13 @@ class ConfigValidatorTest {
     }
 
     @Test
+    void shouldNameAFailureThatCarriesNoMessageByItsType() {
+        assertThat(ConfigValidator.describe(new IllegalStateException()))
+                .isEqualTo("java.lang.IllegalStateException");
+        assertThat(ConfigValidator.describe(new IllegalStateException("boom"))).isEqualTo("boom");
+    }
+
+    @Test
     void shouldShowAProblemWithTheConfigurationsItOccursUnder() {
         assertThat(
                         new ConfigValidator.Problem(

@@ -259,7 +259,7 @@ public class ConfigValidator {
                             overlay.isEmpty() ? null : new MapConfigSource(overlay, 500),
                             variables);
         } catch (RuntimeException e) {
-            report(errors, Kind.OTHER, String.valueOf(e.getMessage()));
+            report(errors, Kind.OTHER, describe(e));
             return new Checked(errors, Set.of(), Set.of());
         }
 
@@ -407,6 +407,12 @@ public class ConfigValidator {
                     taskIds.size(),
                     errors);
         }
+    }
+
+    /** A failure's message, or its type when it carries none, so the error still says something. */
+    static String describe(RuntimeException e) {
+        String message = e.getMessage();
+        return message == null ? e.toString() : message;
     }
 
     /** Records an error found under a single configuration. */
