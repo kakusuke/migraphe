@@ -9,6 +9,11 @@ Claude session records. Newest entries first. This is the only place session rec
 - **core**: `ConfigValidator.Problem` に `Kind`（PROJECT / ENVIRONMENT / TARGET / TASK / DEPENDENCY / CYCLE / OTHER）を持たせ、エラーを見つけた場所で付ける。割り当ては、それまで文字列で振り分けていた先と一致させた。
 - **CLI**: `ValidateCommand` は `Kind` ごとに欄へ出す。`startsWith` / `contains` の判定、最初に一致した欄が取る仕組み、migraphe.yaml が無いときの `"not found"` 判定をなくした。これで、ユーザーが書いた値に `: Dependency '` を含むタスクのエラーも tasks 欄に出る（以前は dependencies 欄）。
 - **記録**: ARCHITECTURE.md の CLI 表示の段落と、tidy-notes の罠の節を「種類で振り分け、文字列に戻さない」に書き換えた。
+- **コードレビュー**（各指摘はユーザーに 1 つずつ確認）:
+  - CLI が `problems()` の種類と同じ位置の `errors()` の文を対応させていた → `Problem.display()` が表示行を返し、`errors()` もそこから作る。CLI は `problems()` だけを読む（ユーザー判断）。
+  - 全構成の検査で重複をまとめる鍵が「種類＋本文」 → 直さない。同じ本文なら同じ種類という前提をコメントに書いた（ユーザー判断）。
+  - 設定の組み立てでメッセージのない例外が出ると `null` と表示される → 例外の型名で補う。設定ファイルからは再現できないため、文言を作る `describe` を切り出して単体テストした（ユーザー判断）。他の catch 節（`source + ": " + e.getMessage()`）は同種だが、届く入力が見つかっていないので触れていない。
+  - 壊れた migraphe.yaml が「その他」に出るという指摘は、その手前の `resolveScanRoot` で例外になり到達しない（前回「直さない」と決めた件）。
 
 ### 2026-12-02 (Session 87)
 
