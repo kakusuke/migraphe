@@ -9,12 +9,12 @@ import io.github.kakusuke.migraphe.cli.resolver.PluginConfigPreParser;
 import io.github.kakusuke.migraphe.cli.util.AnsiColor;
 import io.github.kakusuke.migraphe.core.config.ConfigValidator;
 import io.github.kakusuke.migraphe.core.config.ConfigValidator.Kind;
+import io.github.kakusuke.migraphe.core.config.ConfigValidator.Problem;
 import io.github.kakusuke.migraphe.core.config.ConfigValidator.ValidationOutput;
 import io.github.kakusuke.migraphe.core.plugin.PluginRegistry;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import org.jspecify.annotations.Nullable;
@@ -184,13 +184,10 @@ public class ValidateCommand implements Command {
 
     /** The errors of one kind, as shown. */
     private static List<String> errorsOf(ValidationOutput result, Kind kind) {
-        List<String> errors = new ArrayList<>();
-        for (int i = 0; i < result.problems().size(); i++) {
-            if (result.problems().get(i).kind() == kind) {
-                errors.add(result.errors().get(i));
-            }
-        }
-        return errors;
+        return result.problems().stream()
+                .filter(problem -> problem.kind() == kind)
+                .map(Problem::display)
+                .toList();
     }
 
     private void printCheckResult(String label, boolean success, List<String> errors) {

@@ -45,7 +45,8 @@ public class ConfigValidator {
     /**
      * The outcome of a validation run.
      *
-     * @param errors the accumulated error messages, empty when the configuration is valid
+     * @param errors each problem as shown ({@link Problem#display()}), empty when the configuration
+     *     is valid
      * @param targetCount the number of target ids checked
      * @param taskCount the number of task ids checked
      * @param problems each error apart from the configurations it occurs under, in the order of
@@ -71,7 +72,18 @@ public class ConfigValidator {
      * @param configurations the configurations it occurs under ({@code base}, {@code env: dev}),
      *     empty when only one configuration was validated
      */
-    public record Problem(Kind kind, String message, List<String> configurations) {}
+    public record Problem(Kind kind, String message, List<String> configurations) {
+        /**
+         * The error as shown: prefixed with the configurations it occurs under, when there are any.
+         *
+         * @return the error as a reader sees it
+         */
+        public String display() {
+            return configurations.isEmpty()
+                    ? message
+                    : "[" + String.join(", ", configurations) + "] " + message;
+        }
+    }
 
     /** What a problem is about. */
     public enum Kind {
@@ -153,7 +165,10 @@ public class ConfigValidator {
             return validateUnder(baseDir, null, variables).output();
         }
 
-        // Each distinct error once, labelled with every configuration it occurs under.
+        // Each distinct error once, labelled with every configuration it occurs under. Keyed by
+        // kind and text alike; the text alone would do, since every place that finds an error
+        // words it its own way, but should two kinds ever share a text, each still lands in its
+        // own section.
         Map<Problem, List<String>> labelsByError = new LinkedHashMap<>();
         Set<String> targetIds = new HashSet<>();
         Set<NodeId> taskIds = new HashSet<>();
@@ -169,13 +184,11 @@ public class ConfigValidator {
                 labelsByError.computeIfAbsent(error, e -> new ArrayList<>()).add(label);
             }
         }
-        List<String> errors = new ArrayList<>();
         List<Problem> problems = new ArrayList<>();
         labelsByError.forEach(
-                (error, labels) -> {
-                    errors.add("[" + String.join(", ", labels) + "] " + error.message());
-                    problems.add(new Problem(error.kind(), error.message(), labels));
-                });
+                (error, labels) ->
+                        problems.add(new Problem(error.kind(), error.message(), labels)));
+        List<String> errors = problems.stream().map(Problem::display).toList();
         return new ValidationOutput(errors, targetIds.size(), taskIds.size(), problems);
     }
 
@@ -389,7 +402,7 @@ public class ConfigValidator {
     private record Checked(List<Problem> errors, Set<String> targetIds, Set<NodeId> taskIds) {
         ValidationOutput output() {
             return new ValidationOutput(
-                    errors.stream().map(Problem::message).toList(),
+                    errors.stream().map(Problem::display).toList(),
                     targetIds.size(),
                     taskIds.size(),
                     errors);

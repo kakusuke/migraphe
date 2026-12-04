@@ -1014,6 +1014,24 @@ class ConfigValidatorTest {
     }
 
     @Test
+    void shouldShowAProblemWithTheConfigurationsItOccursUnder() {
+        assertThat(
+                        new ConfigValidator.Problem(
+                                        ConfigValidator.Kind.TASK,
+                                        "tasks/a.yaml: Target 'x' not found",
+                                        List.of("base", "env: dev"))
+                                .display())
+                .isEqualTo("[base, env: dev] tasks/a.yaml: Target 'x' not found");
+        assertThat(
+                        new ConfigValidator.Problem(
+                                        ConfigValidator.Kind.TASK,
+                                        "tasks/a.yaml: Target 'x' not found",
+                                        List.of())
+                                .display())
+                .isEqualTo("tasks/a.yaml: Target 'x' not found");
+    }
+
+    @Test
     void shouldTellWhatEachProblemIsAbout() throws IOException {
         createValidProject(tempDir);
         Files.writeString(tempDir.resolve("targets/broken-db.yaml"), "type: \"\"\n");
