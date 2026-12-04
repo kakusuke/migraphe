@@ -1222,7 +1222,7 @@ class ConfigValidatorTest {
         assertThat(result.errors()).anyMatch(e -> e.contains("execution.max-parallelism"));
         assertThat(result.problems())
                 .extracting(ConfigValidator.Problem::kind)
-                .containsOnly(ConfigValidator.Kind.OTHER);
+                .containsOnly(ConfigValidator.Kind.PROJECT);
     }
 
     @Test

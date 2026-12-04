@@ -87,7 +87,9 @@ public class ConfigValidator {
 
     /** What a problem is about. */
     public enum Kind {
-        /** {@code migraphe.yaml} is missing. */
+        /**
+         * The project configuration: {@code migraphe.yaml} is missing, or a value does not bind.
+         */
         PROJECT,
         /** An environment overlay is missing or cannot be read. */
         ENVIRONMENT,
@@ -99,10 +101,7 @@ public class ConfigValidator {
         DEPENDENCY,
         /** A dependency cycle. */
         CYCLE,
-        /**
-         * Anything not tied to one target or task: a key that names no task field, or values the
-         * configuration as a whole cannot bind.
-         */
+        /** Anything not tied to one target or task, such as a key that names no task field. */
         OTHER
     }
 
@@ -259,7 +258,7 @@ public class ConfigValidator {
                             overlay.isEmpty() ? null : new MapConfigSource(overlay, 500),
                             variables);
         } catch (RuntimeException e) {
-            report(errors, Kind.OTHER, describe(e));
+            report(errors, Kind.PROJECT, describe(e));
             return new Checked(errors, Set.of(), Set.of());
         }
 

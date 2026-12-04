@@ -137,7 +137,7 @@ public class ValidateCommand implements Command {
         printCheckResult(
                 "Checking project configuration...", projectErrors.isEmpty(), projectErrors);
 
-        // Early exit when migraphe.yaml is missing.
+        // Nothing past the project configuration was checked, under the configuration it fails.
         if (!projectErrors.isEmpty()) {
             return;
         }
