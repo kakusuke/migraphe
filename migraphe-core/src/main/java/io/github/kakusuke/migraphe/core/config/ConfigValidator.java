@@ -54,6 +54,7 @@ public class ConfigValidator {
      */
     public record ValidationOutput(
             List<String> errors, int targetCount, int taskCount, List<Problem> problems) {
+        /** Keeps copies of both lists that no caller can change, so they stay in step. */
         public ValidationOutput {
             errors = List.copyOf(errors);
             problems = List.copyOf(problems);
