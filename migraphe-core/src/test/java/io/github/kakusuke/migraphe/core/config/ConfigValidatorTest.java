@@ -743,6 +743,9 @@ class ConfigValidatorTest {
                 .containsExactly(
                         "tasks/test-db/report.yaml: Dependency 'test-db/seed' is disabled"
                                 + " (enabled: is false)");
+        assertThat(result.problems())
+                .extracting(ConfigValidator.Problem::kind)
+                .containsExactly(ConfigValidator.Kind.DEPENDENCY);
     }
 
     @Test
@@ -801,6 +804,9 @@ class ConfigValidatorTest {
                 .containsExactly(
                         "tasks/test-db/seed.yaml: enabled: of task test-db/seed must be true or"
                                 + " false, but is: ture");
+        assertThat(result.problems())
+                .extracting(ConfigValidator.Problem::kind)
+                .containsExactly(ConfigValidator.Kind.TASK);
     }
 
     @Test
@@ -905,6 +911,9 @@ class ConfigValidatorTest {
                         "tasks/test-db/report.yaml: Dependency 'test-db/seed' declares enabled:"
                                 + " and this task does not; declare enabled: here too, or drop"
                                 + " the dependency");
+        assertThat(result.problems())
+                .extracting(ConfigValidator.Problem::kind)
+                .containsExactly(ConfigValidator.Kind.DEPENDENCY);
     }
 
     @Test
@@ -985,19 +994,141 @@ class ConfigValidatorTest {
         assertThat(result.problems())
                 .containsExactly(
                         new ConfigValidator.Problem(
+                                ConfigValidator.Kind.DEPENDENCY,
                                 "tasks/test-db/report.yaml: Dependency 'test-db/nothing' not found",
                                 List.of("base", "env: dev", "env: prod")),
                         new ConfigValidator.Problem(
+                                ConfigValidator.Kind.TASK,
                                 "tasks/test-db/seed.yaml: Target 'missing-db' not found",
                                 List.of("env: dev")));
         assertThat(validator.validate(tempDir, "dev").problems())
                 .containsExactly(
                         new ConfigValidator.Problem(
+                                ConfigValidator.Kind.TASK,
                                 "tasks/test-db/seed.yaml: Target 'missing-db' not found",
                                 List.of()),
                         new ConfigValidator.Problem(
+                                ConfigValidator.Kind.DEPENDENCY,
                                 "tasks/test-db/report.yaml: Dependency 'test-db/nothing' not found",
                                 List.of()));
+    }
+
+    @Test
+    void shouldNotLetACallerChangeTheProblems() throws IOException {
+        createProjectWithNonExistentTarget(tempDir);
+
+        List<ConfigValidator.Problem> ofOneConfiguration = validator.validate(tempDir).problems();
+        Files.createDirectories(tempDir.resolve("environments"));
+        Files.writeString(tempDir.resolve("environments/dev.yaml"), "seed: 1\n");
+        List<ConfigValidator.Problem> ofEveryConfiguration = validator.validate(tempDir).problems();
+
+        assertThatThrownBy(ofOneConfiguration::clear)
+                .isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(ofEveryConfiguration::clear)
+                .isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    @Test
+    void shouldNameAFailureThatCarriesNoMessageByItsType() {
+        assertThat(ConfigValidator.describe(new IllegalStateException()))
+                .isEqualTo("java.lang.IllegalStateException");
+        assertThat(ConfigValidator.describe(new IllegalStateException("boom"))).isEqualTo("boom");
+    }
+
+    @Test
+    void shouldShowAProblemWithTheConfigurationsItOccursUnder() {
+        assertThat(
+                        new ConfigValidator.Problem(
+                                        ConfigValidator.Kind.TASK,
+                                        "tasks/a.yaml: Target 'x' not found",
+                                        List.of("base", "env: dev"))
+                                .display())
+                .isEqualTo("[base, env: dev] tasks/a.yaml: Target 'x' not found");
+        assertThat(
+                        new ConfigValidator.Problem(
+                                        ConfigValidator.Kind.TASK,
+                                        "tasks/a.yaml: Target 'x' not found",
+                                        List.of())
+                                .display())
+                .isEqualTo("tasks/a.yaml: Target 'x' not found");
+    }
+
+    @Test
+    void shouldTellWhatEachProblemIsAbout() throws IOException {
+        createValidProject(tempDir);
+        Files.writeString(tempDir.resolve("targets/broken-db.yaml"), "type: \"\"\n");
+        Path tasksDir = tempDir.resolve("tasks").resolve("test-db");
+        Files.writeString(
+                tasksDir.resolve("orphan.yaml"),
+                """
+                name: Orphan
+                target: missing-db
+                up: SELECT 1;
+                down: SELECT 1;
+                """);
+        Files.writeString(
+                tasksDir.resolve("report.yaml"),
+                """
+                name: Report
+                target: test-db
+                dependencies:
+                  - test-db/nothing
+                up: SELECT 1;
+                down: SELECT 1;
+                """);
+        Files.writeString(
+                tasksDir.resolve("loop.yaml"),
+                """
+                name: Loop
+                target: test-db
+                dependencies:
+                  - test-db/loop
+                up: SELECT 1;
+                down: SELECT 1;
+                """);
+        Path malformedKeyProject = tempDir.resolve("malformed-key");
+        Files.createDirectories(malformedKeyProject);
+        createValidProject(malformedKeyProject);
+        Files.createDirectories(malformedKeyProject.resolve("environments"));
+        Files.writeString(
+                malformedKeyProject.resolve("environments/production.yaml"),
+                "task:\n  test-db/seed: Seed\n");
+        Path emptyProject = tempDir.resolve("empty");
+        Files.createDirectories(emptyProject);
+
+        assertThat(validator.validate(tempDir, "nope").problems())
+                .extracting(ConfigValidator.Problem::kind, ConfigValidator.Problem::message)
+                .containsExactlyInAnyOrder(
+                        tuple(
+                                ConfigValidator.Kind.ENVIRONMENT,
+                                "environments/nope.yaml: Environment overlay not found for --env"
+                                        + " nope (available: (none))"),
+                        tuple(
+                                ConfigValidator.Kind.TARGET,
+                                "targets/broken-db.yaml: Missing required property 'type'"),
+                        tuple(
+                                ConfigValidator.Kind.TASK,
+                                "tasks/test-db/orphan.yaml: Target 'missing-db' not found"),
+                        tuple(
+                                ConfigValidator.Kind.DEPENDENCY,
+                                "tasks/test-db/report.yaml: Dependency 'test-db/nothing' not"
+                                        + " found"),
+                        tuple(
+                                ConfigValidator.Kind.CYCLE,
+                                "Circular dependency detected: test-db/loop -> test-db/loop"));
+        assertThat(validator.validate(malformedKeyProject, "production").problems())
+                .extracting(ConfigValidator.Problem::kind, ConfigValidator.Problem::message)
+                .containsExactly(
+                        tuple(
+                                ConfigValidator.Kind.OTHER,
+                                "A task key must name a field of the task, such as"
+                                        + " task.test-db/seed.name: task.test-db/seed"));
+        assertThat(validator.validate(emptyProject).problems())
+                .extracting(ConfigValidator.Problem::kind, ConfigValidator.Problem::message)
+                .containsExactly(
+                        tuple(
+                                ConfigValidator.Kind.PROJECT,
+                                "migraphe.yaml: Project configuration file not found"));
     }
 
     @Test
@@ -1104,6 +1235,9 @@ class ConfigValidatorTest {
 
         // Then
         assertThat(result.errors()).anyMatch(e -> e.contains("execution.max-parallelism"));
+        assertThat(result.problems())
+                .extracting(ConfigValidator.Problem::kind)
+                .containsOnly(ConfigValidator.Kind.PROJECT);
     }
 
     @Test

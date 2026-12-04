@@ -2,6 +2,25 @@
 
 Claude session records. Newest entries first. This is the only place session records live — [CLAUDE.md](../CLAUDE.md) holds norms, not history.
 
+### 2026-12-03 (Session 88)
+
+**`validate` の CLI 表示で、エラーを欄に振り分ける根拠を本文の文字列から種類に替えた。PR #99（`enabled:`）のマージ後、ユーザーの依頼で別 PR として進めた。**
+
+- **core**: `ConfigValidator.Problem` に `Kind`（PROJECT / ENVIRONMENT / TARGET / TASK / DEPENDENCY / CYCLE / OTHER）を持たせ、エラーを見つけた場所で付ける。割り当ては、それまで文字列で振り分けていた先と一致させた。
+- **CLI**: `ValidateCommand` は `Kind` ごとに欄へ出す。`startsWith` / `contains` の判定、最初に一致した欄が取る仕組み、migraphe.yaml が無いときの `"not found"` 判定をなくした。これで、ユーザーが書いた値に `: Dependency '` を含むタスクのエラーも tasks 欄に出る（以前は dependencies 欄）。
+- **記録**: ARCHITECTURE.md の CLI 表示の段落と、tidy-notes の罠の節を「種類で振り分け、文字列に戻さない」に書き換えた。
+- **コードレビュー**（各指摘はユーザーに 1 つずつ確認）:
+  - CLI が `problems()` の種類と同じ位置の `errors()` の文を対応させていた → `Problem.display()` が表示行を返し、`errors()` もそこから作る。CLI は `problems()` だけを読む（ユーザー判断）。
+  - 全構成の検査で重複をまとめる鍵が「種類＋本文」 → 直さない。同じ本文なら同じ種類という前提をコメントに書いた（ユーザー判断）。
+  - 設定の組み立てでメッセージのない例外が出ると `null` と表示される → 例外の型名で補う。設定ファイルからは再現できないため、文言を作る `describe` を切り出して単体テストした（ユーザー判断）。他の catch 節（`source + ": " + e.getMessage()`）は同種だが、届く入力が見つかっていないので触れていない。
+  - 壊れた migraphe.yaml が「その他」に出るという指摘は、その手前の `resolveScanRoot` で例外になり到達しない（前回「直さない」と決めた件）。
+- **2 回目のコードレビュー**（各指摘はユーザーに 1 つずつ確認）:
+  - オーバーレイがプロジェクト値を型に合わない値で上書きすると、プロジェクト・targets (0)・tasks (0) が OK と出て原因が「その他」に出た → PROJECT にし、表示はプロジェクト欄で打ち切る。全構成の検査では、ほかの構成のエラーはプロジェクトのエラーを直した次の実行で出る。条件付きで打ち切る案は、まれな入力のための特例として退けた（ユーザー判断、ARCHITECTURE.md に記録）。
+  - `problems()` が変更可能なリストのまま出ていた（単一構成・全構成の両方） → `ValidationOutput` のコンパクトコンストラクタで変更不可のコピーにする。
+  - target の type・`enabled:`・タスク読み込みの catch も `describe` を使う。テストで失敗させられないため Red なしで変更した（ユーザー了承済み）。
+  - `Problem` の引数変更は互換性を壊すという指摘は、`Problem` が未リリース（v0.7.1 に含まれない）なので対応不要。
+  - 残る点: 打ち切ったときも末尾の「Validation failed with N errors」は隠れたエラーを含めて数える。
+
 ### 2026-12-02 (Session 87)
 
 **PR #98 のマージ後に PR #99（`enabled:`）のコンフリクトを解消し、コードレビューの指摘を直した。方針の分かれる点はユーザーに 1 つずつ確認して決めた。**

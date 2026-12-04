@@ -473,6 +473,50 @@ class ValidateCommandTest {
                 .contains("Checking graph structure... OK" + newline);
     }
 
+    @Test
+    void shouldListATaskErrorUnderTasksWhateverWordsItsValuesContain() throws IOException {
+        createValidProject(tempDir);
+        Files.writeString(
+                tempDir.resolve("tasks").resolve("test-db").resolve("seed.yaml"),
+                """
+                name: Seed
+                target: "x: Dependency 'y"
+                up: SELECT 1;
+                down: SELECT 1;
+                """);
+        ValidateCommand command = new ValidateCommand(tempDir, pluginRegistry, null, false);
+
+        command.execute();
+
+        String newline = System.lineSeparator();
+        assertThat(outputStream.toString(StandardCharsets.UTF_8))
+                .contains("Checking tasks (2)... FAIL" + newline)
+                .contains("Checking dependencies... OK" + newline);
+    }
+
+    @Test
+    void shouldStopAtTheProjectWhenAnOverlaySetsAProjectValueThatDoesNotBind() throws IOException {
+        createValidProject(tempDir);
+        Path environmentsDir = tempDir.resolve("environments");
+        Files.createDirectories(environmentsDir);
+        Files.writeString(
+                environmentsDir.resolve("production.yaml"),
+                """
+                execution:
+                  max-parallelism: abc
+                """);
+        ValidateCommand command = new ValidateCommand(tempDir, pluginRegistry, "production", false);
+
+        command.execute();
+
+        String newline = System.lineSeparator();
+        assertThat(outputStream.toString(StandardCharsets.UTF_8))
+                .contains("Checking project configuration... FAIL" + newline)
+                .contains("execution.max-parallelism")
+                .doesNotContain("Checking targets")
+                .doesNotContain("Checking other configuration");
+    }
+
     private void createValidProject(Path baseDir) throws IOException {
         String projectYaml =
                 """
