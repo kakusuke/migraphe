@@ -282,7 +282,7 @@ public class ConfigValidator {
             try {
                 typeValue = resolved.getConfigValue("target." + targetId + ".type");
             } catch (RuntimeException e) {
-                report(errors, Kind.TARGET, targetSource + ": " + e.getMessage());
+                report(errors, Kind.TARGET, targetSource + ": " + describe(e));
                 continue;
             }
             String type = typeValue.getValue();
@@ -325,7 +325,7 @@ public class ConfigValidator {
             try {
                 enabled = ConfigLoader.declaredEnabled(resolved, taskId);
             } catch (RuntimeException e) {
-                enabledError = taskSource + ": " + e.getMessage();
+                enabledError = taskSource + ": " + describe(e);
                 report(errors, Kind.TASK, enabledError);
                 conditionalTasks.add(taskId);
             }
@@ -341,7 +341,7 @@ public class ConfigValidator {
                         new PrefixedConfigSource(
                                 resolved, MultiFileYamlConfigSource.taskKeyPrefix(taskId));
             } catch (RuntimeException e) {
-                String taskError = taskSource + ": " + e.getMessage();
+                String taskError = taskSource + ": " + describe(e);
                 if (!taskError.equals(enabledError)) {
                     report(errors, Kind.TASK, taskError);
                 }
