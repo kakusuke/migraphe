@@ -1,0 +1,65 @@
+[versions]
+junit = "5.10.1"
+assertj = "3.25.1"
+spotless = "6.25.0"
+googleJavaFormat = "1.19.2"
+postgresql = "42.7.1"
+testcontainers = "2.0.3"
+jackson = "2.18.2"
+picocli = "4.7.7"
+microprofile-config = "3.1"
+smallrye-config = "3.9.1"
+errorprone = "2.24.1"
+nullaway = "0.10.26"
+jspecify = "0.3.0"
+h2 = "2.3.232"
+mysql-connector-j = "9.2.0"
+maven-resolver-provider = "3.9.9"
+maven-resolver = "1.9.22"
+
+[libraries]
+junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
+junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
+junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
+assertj-core = { module = "org.assertj:assertj-core", version.ref = "assertj" }
+
+# PostgreSQL Plugin Dependencies
+postgresql = { module = "org.postgresql:postgresql", version.ref = "postgresql" }
+testcontainers-bom = { module = "org.testcontainers:testcontainers-bom", version.ref = "testcontainers" }
+testcontainers-postgresql = { module = "org.testcontainers:testcontainers-postgresql" }
+testcontainers-junit-jupiter = { module = "org.testcontainers:testcontainers-junit-jupiter" }
+
+# MySQL Plugin Dependencies
+mysql-connector-j = { module = "com.mysql:mysql-connector-j", version.ref = "mysql-connector-j" }
+testcontainers-mysql = { module = "org.testcontainers:testcontainers-mysql" }
+
+# JDBC Plugin Dependencies
+h2 = { module = "com.h2database:h2", version.ref = "h2" }
+
+# CLI Dependencies
+jackson-databind = { module = "com.fasterxml.jackson.core:jackson-databind", version.ref = "jackson" }
+jackson-dataformat-toml = { module = "com.fasterxml.jackson.dataformat:jackson-dataformat-toml", version.ref = "jackson" }
+picocli = { module = "info.picocli:picocli", version.ref = "picocli" }
+
+# MicroProfile Config
+microprofile-config-api = { module = "org.eclipse.microprofile.config:microprofile-config-api", version.ref = "microprofile-config" }
+smallrye-config = { module = "io.smallrye.config:smallrye-config", version.ref = "smallrye-config" }
+smallrye-config-source-yaml = { module = "io.smallrye.config:smallrye-config-source-yaml", version.ref = "smallrye-config" }
+
+# SLF4J NOP (suppress Maven Resolver SLF4J warnings in CLI)
+slf4j-nop = { module = "org.slf4j:slf4j-nop", version = "1.7.36" }
+
+# Maven Resolver (CLI plugin dependency resolution)
+maven-resolver-provider = { module = "org.apache.maven:maven-resolver-provider", version.ref = "maven-resolver-provider" }
+maven-resolver-connector-basic = { module = "org.apache.maven.resolver:maven-resolver-connector-basic", version.ref = "maven-resolver" }
+maven-resolver-transport-file = { module = "org.apache.maven.resolver:maven-resolver-transport-file", version.ref = "maven-resolver" }
+maven-resolver-transport-http = { module = "org.apache.maven.resolver:maven-resolver-transport-http", version.ref = "maven-resolver" }
+
+# Error Prone / NullAway
+errorprone-core = { module = "com.google.errorprone:error_prone_core", version.ref = "errorprone" }
+nullaway = { module = "com.uber.nullaway:nullaway", version.ref = "nullaway" }
+jspecify = { module = "org.jspecify:jspecify", version.ref = "jspecify" }
+
+[plugins]
+spotless = { id = "com.diffplug.spotless", version.ref = "spotless" }
+errorprone = { id = "net.ltgt.errorprone", version = "4.0.1" }

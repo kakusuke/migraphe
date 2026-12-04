@@ -2,6 +2,15 @@
 
 Claude session records. Newest entries first. This is the only place session records live — [CLAUDE.md](../CLAUDE.md) holds norms, not history.
 
+### 2026-12-04 (Session 89)
+
+**dependabot がライブラリを一度も更新していなかったので、バージョンカタログを dependabot が読める形式に移した（ユーザー判断）。**
+
+- **原因**: カタログは `settings.gradle.kts` の `versionCatalogs { create("libs") { ... } }` にコードとして書かれていた。dependabot の Gradle 対応はこれを解析しないため、更新 PR は Gradle wrapper と GitHub Actions の分しか出ていなかった（ライブラリはこれまでの24件中0件）。JUnit 5.10.1、Jackson 2.18.2 などは導入当時のまま止まっていた。
+- **変更**: `gradle/libs.versions.toml` に移し、`settings.gradle.kts` からは消した。Gradle はこのファイルを自動で `libs` として読むので、各モジュールの `libs.xxx` は変わらない。`slf4j-nop` と `net.ltgt.errorprone` プラグインはバージョンを行の中に直接書いていたので、新しいバージョン名を足さずに同じ形で書いた（`errorprone-plugin` を足すと `libs.versions.errorprone` の参照の仕方が変わるため）。
+- **確認**: 全モジュールの `dependencies` と `buildEnvironment` の出力が、変更前後で一致した（2814行）。
+- **リリースノート**: v0.8.0 のリリースノートに、0.7.x から上げる人向けの節（英語）を手で足した。PR #106 で、今後はタイトルに `!` が付いた PR が「Breaking Changes」欄に自動で載る。
+
 ### 2026-12-03 (Session 88)
 
 **`validate` の CLI 表示で、エラーを欄に振り分ける根拠を本文の文字列から種類に替えた。PR #99（`enabled:`）のマージ後、ユーザーの依頼で別 PR として進めた。**
